@@ -41,6 +41,13 @@ class ChatMessageReplyIntegrationTest : BaseIT() {
         assertEquals(partnerAudio.id, audioReply.replyToMessageId)
         assertNull(textReply.replyToPromptSnapshotId)
         assertNull(audioReply.replyToPromptSnapshotId)
+
+        val previews = replyPreviewResolver.resolveFor(listOf(textReply, audioReply))
+        val textResponse = ChatMessageResponse.from(textReply, replyTo = previews[textReply.id])
+        val audioResponse = ChatMessageResponse.from(audioReply, replyTo = previews[audioReply.id])
+
+        assertNull(textResponse.replyTo?.audioDurationMillis)
+        assertEquals(1_000L, audioResponse.replyTo?.audioDurationMillis)
     }
 
     @Test
