@@ -13,7 +13,8 @@ data class ChatMessageReplyPreview(
     val targetId: UUID,
     val senderId: UUID?,
     val messageType: ChatMessageType?,
-    val previewText: String?
+    val previewText: String?,
+    val audioDurationMillis: Long? = null
 )
 
 @Service
@@ -52,7 +53,8 @@ class ChatMessageReplyPreviewResolver(
                             targetId = target.id,
                             senderId = target.senderId,
                             messageType = target.messageType,
-                            previewText = target.content
+                            previewText = target.content,
+                            audioDurationMillis = target.audioDurationMillis.takeIf { target.messageType == ChatMessageType.AUDIO }
                         )
                     }
                 } ?: message.replyToPromptSnapshotId?.let { targetId ->

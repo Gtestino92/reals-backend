@@ -295,7 +295,8 @@ data class ChatMessageReplyResponse(
     val targetId: UUID,
     val senderId: UUID?,
     val messageType: ChatMessageType?,
-    val previewText: String?
+    val previewText: String?,
+    val audioDurationMillis: Long? = null
 ) {
     companion object {
         fun from(preview: ChatMessageReplyPreview) =
@@ -304,7 +305,8 @@ data class ChatMessageReplyResponse(
                 targetId = preview.targetId,
                 senderId = preview.senderId,
                 messageType = preview.messageType,
-                previewText = preview.previewText
+                previewText = preview.previewText,
+                audioDurationMillis = preview.audioDurationMillis
             )
     }
 }
