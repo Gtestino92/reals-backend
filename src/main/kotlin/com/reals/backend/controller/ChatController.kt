@@ -208,6 +208,18 @@ class ChatController(
         )
     }
 
+    @GetMapping("/{chatId}/messages/{messageId}/audio-url")
+    fun getAudioUrl(
+        @CurrentUserId userId: UUID,
+        @PathVariable chatId: UUID,
+        @PathVariable messageId: UUID
+    ): ResponseEntity<ChatAudioUrlResponse> {
+        val message = chatMessageService.findReadableAudio(chatId, messageId, userId)
+        val messages = listOf(message)
+        val url = participantAudioResolver(messages, userId)(message)
+        return participantHistoryResponse(chatId, userId, messages, ChatAudioUrlResponse(chatId, messageId, url))
+    }
+
     @GetMapping("/{chatId}/messages")
     fun getMessages(
         @CurrentUserId userId: UUID,
@@ -248,14 +260,14 @@ class ChatController(
         return participantHistoryResponse(chatId, userId, messages, messageResponses(messages, userId))
     }
 
-    private fun participantHistoryResponse(
+    private fun <T : Any> participantHistoryResponse(
         chatId: UUID,
         viewerId: UUID,
         messages: List<ChatMessage>,
-        body: Any
-    ): ResponseEntity<Any> {
+        body: T
+    ): ResponseEntity<T> {
         // Recheck after signing, including empty pages, before returning the response.
-        val restricted = chatMessageService.isReadableHistoryPairBlocked(chatId)
+        val restricted = chatMessageService.isReadableHistoryPairBlocked(chatId, viewerId)
         if (restricted && messages.any { it.messageType == ChatMessageType.AUDIO && it.senderId != viewerId }) {
             throw DomainConflictException(
                 code = DomainErrorCode.USER_PAIR_BLOCKED,
@@ -404,9 +416,12 @@ class ChatController(
     private fun participantAudioResolver(messages: List<ChatMessage>, viewerId: UUID): (ChatMessage) -> String {
         // A page belongs to one chat and has at most one counterpart.
         messages.firstOrNull { it.messageType == ChatMessageType.AUDIO }?.let {
-            chatMessageService.requireReadableMediaChat(it.chatSessionId)
+            val deadline = chatMessageService.requireReadableMediaChat(it.chatSessionId)
             messages.firstOrNull { message -> message.messageType == ChatMessageType.AUDIO && message.senderId != viewerId }
                 ?.let { message -> userBlockService.requirePairNotBlocked(viewerId, message.senderId) }
+            if (deadline != null) return { message ->
+                storageService.getRetainedReadUrl(requireNotNull(message.audioBucket), requireNotNull(message.audioObjectKey), deadline)
+            }
         }
         return ::audioReadUrl
     }

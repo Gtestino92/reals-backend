@@ -118,6 +118,21 @@ class ApiCorsSecurityTest {
     }
 
     @Test
+    fun `renewal requires App Check and authentication and exposes media access to approved origins`() {
+        val path = "/api/chats/${java.util.UUID.randomUUID()}/messages/${java.util.UUID.randomUUID()}/audio-url"
+        mvc.perform(preflight(path, "GET")).andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS,
+                org.hamcrest.Matchers.containsString("X-Reals-Counterpart-Audio-Access")))
+        mvc.perform(get(path)).andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("MISSING_APP_CHECK_TOKEN"))
+            .andExpect(header().doesNotExist("X-Reals-Counterpart-Audio-Access"))
+        acceptAppCheck()
+        mvc.perform(get(path).header("X-Firebase-AppCheck", "app")).andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("MISSING_AUTHORIZATION_HEADER"))
+            .andExpect(jsonPath("$.url").doesNotExist())
+    }
+
+    @Test
     fun `JSON writes multipart uploads and admin grant headers have preflight permission`() {
         val jsonHeaders = "authorization,content-type,x-firebase-appcheck"
         val uploadHeaders = "authorization,x-firebase-appcheck" // Browser supplies the multipart Content-Type.

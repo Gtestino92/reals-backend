@@ -1011,3 +1011,15 @@ WITH owners AS MATERIALIZED (
 )
 SELECT count(*) FROM erased;
 ```
+
+### Participant audio renewal
+
+The authenticated `audio-url-refresh` bucket is shared across all chats and messages for a user on an application instance. The initial operating defaults are provisional.
+
+| Property under `security.rate-limit` | Environment override | Default |
+| --- | --- | ---: |
+| `audio-url-refresh-capacity` | `RATE_LIMIT_AUDIO_URL_REFRESH_CAPACITY` | 20 |
+| `audio-url-refresh-refill-tokens` | `RATE_LIMIT_AUDIO_URL_REFRESH_REFILL_TOKENS` | 20 |
+| `audio-url-refresh-refill-period-seconds` | `RATE_LIMIT_AUDIO_URL_REFRESH_REFILL_PERIOD_SECONDS` | 60 |
+
+The existing pre-authentication IP limit also applies. Exhaustion returns HTTP 429 and `Retry-After` in seconds.

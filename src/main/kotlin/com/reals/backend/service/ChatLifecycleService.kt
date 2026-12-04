@@ -503,12 +503,19 @@ class ChatLifecycleService(
         }
     }
 
-    fun validateChatReadable(chat: Chat) = validateChatReadable(chat.status)
+    fun validateChatReadable(chat: Chat) =
+        validateChatReadable(chat.chatType, chat.status, chat.readOnlyUntil)
 
-    fun validateChatReadable(status: ChatStatus) {
+    fun validateChatReadable(
+        type: ChatType, status: ChatStatus, deadline: OffsetDateTime?, now: OffsetDateTime = OffsetDateTime.now()
+    ): OffsetDateTime? {
+        if (type == ChatType.SECOND_CHAT && status in setOf(ChatStatus.FINISHED, ChatStatus.EXPIRED, ChatStatus.ABANDONED)) {
+            return deadline?.takeIf { now.isBefore(it) } ?: throw chatNotAvailable()
+        }
         if (status == ChatStatus.CLOSED) {
             throw chatNotAvailable()
         }
+        return null
     }
 
     fun secondChatNotAvailable(

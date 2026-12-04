@@ -13,6 +13,12 @@ import org.springframework.data.repository.query.Param
 import java.time.OffsetDateTime
 import java.util.UUID
 
+interface ChatReadState {
+    val chatType: ChatType
+    val status: ChatStatus
+    val readOnlyUntil: OffsetDateTime?
+}
+
 interface ChatRepository : JpaRepository<Chat, UUID> {
 
     fun findByMatchIdAndChatType(
@@ -39,10 +45,10 @@ interface ChatRepository : JpaRepository<Chat, UUID> {
     """)
     fun findConnectionIdForReadOnlyCleanup(@Param("chatId") chatId: UUID, @Param("now") now: OffsetDateTime): UUID?
 
-    @Query("select c.status from Chat c where c.id = :chatId")
-    fun findStatusById(
+    @Query("select c.chatType as chatType, c.status as status, c.readOnlyUntil as readOnlyUntil from Chat c where c.id = :chatId")
+    fun findReadStateById(
         @Param("chatId") chatId: UUID
-    ): ChatStatus?
+    ): ChatReadState?
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from Chat c where c.id = :chatId")

@@ -352,8 +352,9 @@ close the chat globally or affect the other participant's Home.
 Most current-user flows should prefer `@CurrentUserId` instead of accepting arbitrary user ids.
 
 User-generated text fields are plain text. The backend rejects control
-characters and markup delimiters `<` / `>` in profile text, chat messages,
-visual personal messages and cancellation/report details. Frontends must render
+characters and markup delimiters `<` / `>` in profile text,
+visual personal messages and cancellation/report details. First and Second Chat messages
+accept literal angle brackets and line breaks. Frontends must render
 these values as text, not HTML.
 
 ## Profiles
@@ -879,3 +880,13 @@ All shared-contact PUTs require `X-Contact-Revision` containing the opaque `muta
 - Consent acceptance returns the updated owner status. Replacement returns that status under `status` together with `submittedCount` and `distinctCount` for the owner's submission. Malformed input returns 400, missing/current-version consent or disabled imports 409, excessive size 413, quota or frequency limits 429. No errors echo entries. Successful changes count over the preceding 24 hours. A timestamp exactly 24 hours old has expired.
 - `DELETE /api/me/shared-contacts/selection` removes the selection and retains consent. `DELETE /api/me/shared-contacts/consent` withdraws and removes the selection. Both return 204, including on replay. Both work with import disabled, obsolete consent or exhausted replacement quota.
 - `GET /api/matches/{matchId}/chat` optionally returns `sharedContactRange` as ONE_TO_FIVE, SIX_TO_TEN or MORE_THAN_TEN. A null or absent value has one meaning for clients. Omit the indicator. The response is private and non-cacheable. Existing matches never gain a retroactive bucket.
+
+### Targeted chat audio renewal
+
+`GET /api/chats/{chatId}/messages/{messageId}/audio-url` returns `{ "chatId": "uuid", "messageId": "uuid", "url": "read-url" }` for one audio message in a readable participant history. Existing history responses continue to include audio URLs. Success carries `Cache-Control: no-store` and `X-Reals-Counterpart-Audio-Access`. A block in either direction permits own audio with `RESTRICTED` and rejects counterpart audio with `409 USER_PAIR_BLOCKED`. Otherwise the header is `ALLOWED`.
+
+The server checks readability before signing and checks it again alongside account and block restrictions before releasing the result. For FINISHED, EXPIRED and ABANDONED Second Chats, a deadline is required and reads expire at equality with `readOnlyUntil`, even before scheduler cleanup. Reads leave lifecycle state untouched. Chat detail remains a status read. First Chat history keeps its existing lifecycle rules.
+
+Signing uses persisted object coordinates without a storage HEAD. The provider can return a missing-object error at playback. In private storage, retained reads cap the signature lifetime by the remaining deadline and the configured signing duration. A delivered bearer URL can remain usable until its own expiry following a block or account change. Public development-mode URLs have no signature expiry. The response omits expiration metadata because the storage interface returns a URL and supports both modes.
+
+Web adoption is separate. Replace both sessions' playback-triggered full refreshes with single-message renewal. Deduplicate per audio, apply a short cooldown, avoid bursts, skip known-offline requests and respect Retry-After with bounded backoff. Allow one automatic recovery per playback attempt. Keep preventive refresh and the manual renewal button absent. Update only the requested URL and relevant security state. Preserve polling, other playback, drafts, replies and sending. Discard retired session/account/chat/message responses. Apply authoritative restrictions and existing media cleanup immediately, and prevent older ALLOWED responses from undoing newer restrictions. Distinguish connectivity failures from access denial.

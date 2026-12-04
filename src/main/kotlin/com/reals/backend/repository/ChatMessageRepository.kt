@@ -11,6 +11,8 @@ import java.util.UUID
 
 interface ChatMessageRepository : JpaRepository<ChatMessage, UUID> {
 
+    fun findByIdAndChatSessionId(id: UUID, chatSessionId: UUID): ChatMessage?
+
     fun findByChatSessionIdOrderBySentAtAsc(
         chatSessionId: UUID
     ): List<ChatMessage>

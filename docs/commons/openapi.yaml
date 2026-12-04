@@ -1177,6 +1177,50 @@ paths:
           $ref: '#/components/responses/ChatNotFound'
         '409':
           $ref: '#/components/responses/ChatAvailabilityConflict'
+  /api/chats/{chatId}/messages/{messageId}/audio-url:
+    get:
+      tags: [Chats]
+      summary: Renew one participant audio read URL
+      parameters:
+        - $ref: '#/components/parameters/ChatId'
+        - name: messageId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Read URL for the requested message
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+            X-Reals-Counterpart-Audio-Access:
+              schema: { type: string, enum: [ALLOWED, RESTRICTED] }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chatId, messageId, url]
+                properties:
+                  chatId: { type: string, format: uuid }
+                  messageId: { type: string, format: uuid }
+                  url: { type: string, format: uri }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Authentication or App Check rejected
+        '403':
+          description: Participant or account access denied
+        '404':
+          description: CHAT_NOT_FOUND or CHAT_AUDIO_NOT_FOUND
+        '409':
+          description: CHAT_NOT_AVAILABLE or USER_PAIR_BLOCKED
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          headers:
+            Retry-After:
+              schema: { type: integer }
+        '503':
+          $ref: '#/components/responses/AppCheckUnavailable'
   /api/chats/{chatId}/messages/{messageId}/reaction:
     put:
       tags: [Chats]
@@ -3719,7 +3763,7 @@ components:
           type: string
           minLength: 1
           maxLength: 1000
-          pattern: '^[^\\u0000-\\u0009\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F<>]*$'
+          pattern: '^[^\u0000-\u0009\u000B\u000C\u000E-\u001F\u007F-\u009F]*$'
           description: Plain-text chat content. Line breaks are allowed and normalized to LF by the backend.
         replyTo:
           allOf:

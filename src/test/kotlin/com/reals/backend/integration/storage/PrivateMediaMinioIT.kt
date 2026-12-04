@@ -1,5 +1,6 @@
 package com.reals.backend.integration.storage
 
+import java.time.OffsetDateTime
 import com.reals.backend.config.s3.S3CompatibleStorageConfig
 import com.reals.backend.config.s3.S3StorageProperties
 import com.reals.backend.service.S3StorageService
@@ -64,6 +65,10 @@ class PrivateMediaMinioIT {
                 assertEquals("no-store", full.headers().firstValue("Cache-Control").orElse(null))
                 assertEquals("audio/mp4", full.headers().firstValue("Content-Type").orElse(null))
                 assertTrue(bytes.contentEquals(full.body()))
+                val retained = URI(storage.getRetainedReadUrl(audio.bucket, audio.key, OffsetDateTime.now().plusSeconds(30)))
+                val ttl = retained.query.split("&").single { it.startsWith("X-Amz-Expires=") }.substringAfter("=").toLong()
+                assertTrue(ttl in 1..30)
+                assertEquals(200, get(retained).statusCode())
                 val partial = get(url, "bytes=1-2")
                 assertEquals(206, partial.statusCode())
                 assertEquals("no-store", partial.headers().firstValue("Cache-Control").orElse(null))

@@ -22,6 +22,9 @@ data class RateLimitProperties(
     val provisionRefillTokens: Int = 10,
     val provisionRefillPeriodSeconds: Long = 60,
     val contactImportCapacity: Int = 10,
+    val audioUrlRefreshCapacity: Int = 20,
+    val audioUrlRefreshRefillTokens: Int = 20,
+    val audioUrlRefreshRefillPeriodSeconds: Long = 60,
     val messageCapacity: Int = 60,
     val messageRefillTokens: Int = 60,
     val messageRefillPeriodSeconds: Long = 60,
@@ -39,6 +42,7 @@ data class RateLimitProperties(
         validateRule("password-reset", passwordResetCapacity, passwordResetRefillTokens, passwordResetRefillPeriodSeconds)
         validateRule("default", defaultCapacity, defaultRefillTokens, defaultRefillPeriodSeconds)
         validateRule("provision", provisionCapacity, provisionRefillTokens, provisionRefillPeriodSeconds)
+        validateRule("audio-url-refresh", audioUrlRefreshCapacity, audioUrlRefreshRefillTokens, audioUrlRefreshRefillPeriodSeconds)
         validateRule("messages", messageCapacity, messageRefillTokens, messageRefillPeriodSeconds)
         validateRule("profile-photos", profilePhotoCapacity, profilePhotoRefillTokens, profilePhotoRefillPeriodSeconds)
         validateRule("safety-reports", safetyReportCapacity, safetyReportRefillTokens, safetyReportRefillPeriodSeconds)

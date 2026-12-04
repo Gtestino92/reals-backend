@@ -95,7 +95,9 @@ class RateLimitFilter(
         if (request.normalizedPath() == "/api/admin-auth/verify") {
             return RateLimitRule("admin-mfa", properties.adminMfaCapacity, properties.adminMfaRefillTokens, properties.adminMfaRefillPeriodSeconds)
         }
-        val group = ruleResolver.resolveGroup(request)
+        val group = ruleResolver.resolveGroup(request).let {
+            if (it == RateLimitGroup.AUDIO_URL_REFRESH) RateLimitGroup.DEFAULT else it
+        }
         if (group == RateLimitGroup.PASSWORD_RESET && properties.passwordResetEnabled) {
             return RateLimitRule(
                 id = group.id,

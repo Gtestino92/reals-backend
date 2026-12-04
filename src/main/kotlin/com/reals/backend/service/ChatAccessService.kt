@@ -1,5 +1,7 @@
 package com.reals.backend.service
 
+import com.reals.backend.domain.UserStatus
+import com.reals.backend.repository.UserRepository
 import com.reals.backend.domain.Chat
 import com.reals.backend.repository.ChatRepository
 import com.reals.backend.service.exception.DomainErrorCode
@@ -13,6 +15,8 @@ import java.util.UUID
 @Transactional
 class ChatAccessService(
     private val chatRepository: ChatRepository,
+    private val userRepository: UserRepository,
+    private val accountBanPolicyService: AccountBanPolicyService,
     private val matchService: MatchService,
     private val connectionService: ConnectionService,
     private val userBlockService: UserBlockService
@@ -46,6 +50,13 @@ class ChatAccessService(
 
         if (userId != match.userAId && userId != match.userBId) {
             throw AccessDeniedException("User $userId does not belong to match ${chat.matchId}")
+        }
+    }
+
+    fun requireReadableMediaAccount(userId: UUID) {
+        if (!userRepository.existsByIdAndStatus(userId, UserStatus.ACTIVE) ||
+            accountBanPolicyService.resolveEffectiveBan(userId) != null) {
+            throw AccessDeniedException("Media access is unavailable")
         }
     }
 

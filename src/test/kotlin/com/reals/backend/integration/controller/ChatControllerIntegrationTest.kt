@@ -615,17 +615,26 @@ class ChatControllerIntegrationTest : ControllerIT() {
     }
 
     @Test
-    fun `chat message rejects markup`() {
-        val setup = createMatchWithFirstChat()
+    fun `both chats preserve literal angle brackets in sends and history`() {
+        val first = createMatchWithFirstChat()
+        val second = createActiveSecondChat()
+        val content = "3 < 5, x > 10, <b>literal</b>"
+        for ((chat, sender) in listOf(first.firstChatId to first.userAId, second.secondChatId to second.userAId)) {
+            val path = "/api/chats/$chat/messages"
+            mockMvc.perform(post(path).with(authenticatedAs(sender)).contentType(jsonContentType)
+                .content(jsonBody(mapOf("content" to content))))
+                .andExpect(status().isOk).andExpect(jsonPath("$.content").value(content))
+            mockMvc.perform(get(path).with(authenticatedAs(sender)))
+                .andExpect(status().isOk).andExpect(jsonPath("$[0].content").value(content))
+        }
+    }
 
-        mockMvc.perform(
-            post("/api/chats/${setup.firstChatId}/messages")
-                .with(authenticatedAs(setup.userAId))
-                .contentType(jsonContentType)
-                .content("""{"content":"<img src=x onerror=alert(1)>"}""")
-        )
-            .andExpect(status().isBadRequest)
-            .andExpect(jsonPath("$.code", equalTo("CHAT_MESSAGE_INVALID")))
+    @Test
+    fun `chat message rejects embedded control characters`() {
+        val setup = createMatchWithFirstChat()
+        mockMvc.perform(post("/api/chats/${setup.firstChatId}/messages").with(authenticatedAs(setup.userAId))
+            .contentType(jsonContentType).content(jsonBody(mapOf("content" to "x\u0085y"))))
+            .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("CHAT_MESSAGE_INVALID"))
     }
 
     @Test
