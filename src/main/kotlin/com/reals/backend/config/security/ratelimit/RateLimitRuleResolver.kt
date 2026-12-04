@@ -74,7 +74,7 @@ class RateLimitRuleResolver(
         val method = request.method.uppercase()
 
         return when {
-            method == "GET" && AUDIO_URL_PATH.matches(path) -> RateLimitGroup.AUDIO_URL_REFRESH
+            (method == "GET" || method == "HEAD") && AUDIO_URL_PATH.matches(path) -> RateLimitGroup.AUDIO_URL_REFRESH
 
             method == "PUT" && path in CONTACT_IMPORT_PATHS -> RateLimitGroup.CONTACT_IMPORT
 

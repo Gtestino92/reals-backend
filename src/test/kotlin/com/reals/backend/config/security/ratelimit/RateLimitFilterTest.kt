@@ -55,10 +55,12 @@ class RateLimitFilterTest {
     @Test
     fun `audio renewal shares a dedicated per-user bucket across resources`() {
         val filter = postAuthFilter()
-        fun renew() = MockHttpServletRequest("GET", "/api/chats/${UUID.randomUUID()}/messages/${UUID.randomUUID()}/audio-url")
+        fun renew(method: String = "GET") = MockHttpServletRequest(method, "/api/chats/${UUID.randomUUID()}/messages/${UUID.randomUUID()}/audio-url")
         fun signIn() = setPrincipal(CurrentUserAuthContext(UUID.randomUUID(), "fixture", null, true))
         signIn()
-        repeat(20) { assertEquals(200, runPostAuth(filter, renew())) }
+        repeat(19) { assertEquals(200, runPostAuth(filter, renew())) }
+        assertEquals(200, runPostAuth(filter, renew("HEAD")))
+        assertEquals(429, runPostAuth(filter, renew("HEAD")))
         assertEquals(429, runPostAuth(filter, renew()))
         assertEquals(200, runPostAuth(filter, MockHttpServletRequest("GET", "/api/chats/c/messages")))
         assertEquals(200, runPostAuth(filter, MockHttpServletRequest("POST", "/api/chats/c/messages")))
