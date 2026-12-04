@@ -1,5 +1,6 @@
 package com.reals.backend.integration.controller
 
+import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.domain.ChatContinueDecision
 import com.reals.backend.domain.ConnectionState
 import com.reals.backend.domain.Gender
@@ -54,6 +55,7 @@ class MatchControllerIntegrationTest : ControllerIT() {
             get("/api/matches/${setup.matchId}/chat")
                 .with(authenticatedAs(setup.userAId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.id", equalTo(setup.firstChatId.toString())))
             .andExpect(jsonPath("$.expiresAt").exists())
@@ -178,6 +180,7 @@ class MatchControllerIntegrationTest : ControllerIT() {
             get("/api/matches/${setup.matchId}")
                 .with(authenticatedAs(stranger.id))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isForbidden)
             .andExpect(jsonPath("$.error", equalTo("Forbidden")))
     }

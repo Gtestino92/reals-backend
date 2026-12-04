@@ -1,5 +1,6 @@
 package com.reals.backend.integration.postgres
 
+import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.domain.Gender
 import com.reals.backend.repository.SharedContactRepository
 import com.reals.backend.service.contacts.*
@@ -151,6 +152,7 @@ class SharedContactsPostgresIT : PostgresITBase() {
         jdbcTemplate.update("update contact_participation set key_version=2 where user_id=?",id)
         assertEquals(ContactSyncState.RESYNC_REQUIRED,participation.status(id).state)
         mvc.perform(get("/api/me/shared-contacts").with(authenticated(id)))
+            .andExpect(hasNoStore())
             .andExpect(jsonPath("$.totalDistinctCount").hasJsonPath())
             .andExpect(jsonPath("$.totalDistinctCount").value(org.hamcrest.Matchers.nullValue()))
         val retired = contacts.identifiers(id)

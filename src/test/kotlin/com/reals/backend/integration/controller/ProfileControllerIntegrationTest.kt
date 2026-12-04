@@ -1,5 +1,6 @@
 package com.reals.backend.integration.controller
 
+import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.domain.Gender
 import com.reals.backend.domain.Intention
 import com.reals.backend.domain.PhotoModerationStatus
@@ -33,6 +34,7 @@ class ProfileControllerIntegrationTest : ControllerIT() {
             get("/api/me")
                 .with(authenticatedAs(user.id))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.id", equalTo(user.id.toString())))
             .andExpect(jsonPath("$.email", equalTo(user.email)))
@@ -74,6 +76,10 @@ class ProfileControllerIntegrationTest : ControllerIT() {
             .andExpect(jsonPath("$.authenticityVerified", equalTo(false)))
             .andExpect(jsonPath("$.authenticityVerificationStatus", equalTo("NOT_STARTED")))
             .andExpect(jsonPath("$.status", equalTo("DRAFT")))
+
+        mockMvc.perform(get("/api/me/profile").with(authenticatedAs(user.id)))
+            .andExpect(status().isOk)
+            .andExpect(hasNoStore())
     }
 
     @Test
@@ -490,6 +496,7 @@ class ProfileControllerIntegrationTest : ControllerIT() {
             get("/api/me/profile")
                 .with(authenticatedAs(user.id))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isNotFound)
             .andExpect(jsonPath("$.code", equalTo("PROFILE_NOT_FOUND")))
     }

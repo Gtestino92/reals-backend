@@ -1,5 +1,6 @@
 package com.reals.backend.integration.controller
 
+import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.domain.Gender
 import com.reals.backend.domain.Intention
 import com.reals.backend.domain.StoredObject
@@ -110,6 +111,7 @@ class ProfilePhotoFileControllerIntegrationTest : ControllerIT() {
             get("/api/me/profile/photos")
                 .with(authenticatedAs(userId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$[0].url", equalTo(expectedUrl)))
             .andExpect(jsonPath("$[0].moderationStatus", equalTo("APPROVED")))

@@ -1,5 +1,6 @@
 package com.reals.backend.integration.controller
 
+import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.integration.ControllerIT
 import org.hamcrest.Matchers.equalTo
 import org.junit.jupiter.api.Test
@@ -74,6 +75,7 @@ class RateLimitIntegrationTest : ControllerIT() {
             post("/api/me/provision")
                 .with(authenticatedWithFirebase(firebaseUid, email))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isTooManyRequests)
             .andExpect(header().exists("Retry-After"))
             .andExpect(jsonPath("$.code", equalTo("RATE_LIMIT_EXCEEDED")))

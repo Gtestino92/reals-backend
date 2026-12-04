@@ -197,6 +197,7 @@ class ApiCorsSecurityTest {
         mvc.perform(get("/api/me").header(HttpHeaders.ORIGIN, WEB_ORIGIN).header("X-Firebase-AppCheck", "invalid-app"))
             .andExpect(status().isUnauthorized)
             .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, WEB_ORIGIN))
+            .andExpect(hasNoStore())
             .andExpect(jsonPath("$.code").value("INVALID_APP_CHECK_TOKEN"))
 
         acceptAppCheck()
@@ -212,6 +213,7 @@ class ApiCorsSecurityTest {
             .header("X-Firebase-AppCheck", "app").header(HttpHeaders.AUTHORIZATION, "Bearer invalid"))
             .andExpect(status().isUnauthorized)
             .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, WEB_ORIGIN))
+            .andExpect(hasNoStore())
             .andExpect(jsonPath("$.code").value("INVALID_TOKEN"))
 
         val token = firebaseToken()
@@ -261,6 +263,7 @@ class ApiCorsSecurityTest {
             if (origin != null) request.header(HttpHeaders.ORIGIN, origin)
             mvc.perform(request)
                 .andExpect(status().isOk)
+                .andExpect(hasNoStore())
                 .andExpect(content().string("provisioned"))
                 .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN))
                 .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.ORIGIN))
