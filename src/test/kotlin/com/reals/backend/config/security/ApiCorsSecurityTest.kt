@@ -118,6 +118,31 @@ class ApiCorsSecurityTest {
     }
 
     @Test
+    fun `unprovisioned Firebase identity receives existing access denied on bootstrap`() {
+        acceptAppCheck()
+        val token = firebaseToken()
+        `when`(tokenVerifier.verify("valid")).thenReturn(token)
+        mvc.perform(get("/api/me/bootstrap").header("X-Firebase-AppCheck", "app")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer valid"))
+            .andExpect(status().isForbidden).andExpect(hasNoStore())
+            .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
+    }
+
+    @Test
+    fun `startup reads retain CORS App Check authentication and private error headers`() {
+        acceptAppCheck()
+        for (path in listOf("/api/me/bootstrap", "/api/me/home/snapshot")) {
+            mvc.perform(preflight(path, "GET")).andExpect(status().isOk)
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, WEB_ORIGIN))
+            mvc.perform(get(path).header(HttpHeaders.ORIGIN, WEB_ORIGIN)).andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("MISSING_APP_CHECK_TOKEN")).andExpect(hasNoStore())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, WEB_ORIGIN))
+            mvc.perform(get(path).header("X-Firebase-AppCheck", "app")).andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("MISSING_AUTHORIZATION_HEADER")).andExpect(hasNoStore())
+        }
+    }
+
+    @Test
     fun `renewal requires App Check and authentication and exposes media access to approved origins`() {
         val path = "/api/chats/${java.util.UUID.randomUUID()}/messages/${java.util.UUID.randomUUID()}/audio-url"
         mvc.perform(preflight(path, "GET")).andExpect(status().isOk)

@@ -327,6 +327,36 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/me/bootstrap:
+    get:
+      tags: [Me]
+      summary: Session account, profile and legal gate. Pending deletion returns account recovery only. Unprovisioned identities require explicit provisioning.
+      responses:
+        '200':
+          description: Authenticated owner response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BootstrapResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/me/home/snapshot:
+    get:
+      tags: [Me]
+      summary: Full Home with baseline status sampled before projection and the result of version-conditional reconciliation.
+      responses:
+        '200':
+          description: Authenticated owner response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeSnapshotResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/me/home:
     get:
       tags: [Me]
@@ -2743,6 +2773,56 @@ components:
           format: date-time
           nullable: true
           description: Present only for `ACCOUNT_TEMPORARILY_BANNED`.
+    BootstrapResponse:
+      type: object
+      required: [account, profile, legalStatus, currentDocuments]
+      properties:
+        account:
+          $ref: '#/components/schemas/UserResponse'
+        profile:
+          oneOf:
+            - $ref: '#/components/schemas/BootstrapProfile'
+            - {type: object, nullable: true, enum: [null]}
+        legalStatus:
+          oneOf:
+            - $ref: '#/components/schemas/LegalStatusResponse'
+            - {type: object, nullable: true, enum: [null]}
+        currentDocuments:
+          oneOf:
+            - $ref: '#/components/schemas/CurrentLegalDocumentsResponse'
+            - {type: object, nullable: true, enum: [null]}
+    HomeSnapshotResponse:
+      type: object
+      required: [home, profile, statusBefore, nextRefreshAt, reconciled]
+      properties:
+        home:
+          $ref: '#/components/schemas/HomeResponse'
+        profile:
+          oneOf:
+            - $ref: '#/components/schemas/HomeProfile'
+            - {type: object, nullable: true, enum: [null]}
+        statusBefore:
+          $ref: '#/components/schemas/HomeStatusResponse'
+        nextRefreshAt: {type: string, format: date-time, nullable: true}
+        reconciled: {type: boolean, description: True when the baseline version still matched at reconciliation.}
+    BootstrapProfile:
+      type: object
+      required: [id, userId, status, countryCode]
+      properties:
+        id: {type: string, format: uuid}
+        userId: {type: string, format: uuid}
+        status:
+          $ref: '#/components/schemas/ProfileStatus'
+        countryCode: {type: string}
+    HomeProfile:
+      type: object
+      required: [id, userId, status, displayName]
+      properties:
+        id: {type: string, format: uuid}
+        userId: {type: string, format: uuid}
+        status:
+          $ref: '#/components/schemas/ProfileStatus'
+        displayName: {type: string}
     UserResponse:
       type: object
       required: [id, status, createdAt, passwordManagementAllowed]

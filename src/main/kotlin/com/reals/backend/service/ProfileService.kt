@@ -37,6 +37,9 @@ class ProfileService(
     @param:Value("\${profile.authenticity-verification.require-for-activation:false}")
     private val requireAuthenticityVerificationForActivation: Boolean
 ) {
+    @Transactional(readOnly = true)
+    fun findBootstrapProfile(userId: UUID) = profileRepository.findBootstrapProfile(userId)
+
     fun findByUserId(userId: UUID): Profile? =
         profileRepository.findByUserId(userId)
 

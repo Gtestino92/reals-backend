@@ -1,5 +1,6 @@
 package com.reals.backend.repository
 
+import com.reals.backend.controller.dto.BootstrapProfile
 import com.reals.backend.domain.Profile
 import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.EntityGraph
@@ -11,6 +12,12 @@ import java.util.UUID
 
 interface ProfileRepository : JpaRepository<Profile, UUID> {
     fun findByUserId(userId: UUID): Profile?
+
+    @Query("""
+        select new com.reals.backend.controller.dto.BootstrapProfile(p.id, p.userId, p.status, p.countryCode)
+        from Profile p where p.userId = :userId
+    """)
+    fun findBootstrapProfile(@Param("userId") userId: UUID): BootstrapProfile?
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Profile p where p.userId = :userId")

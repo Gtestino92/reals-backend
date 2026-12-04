@@ -469,8 +469,15 @@ class FirebaseTokenFilterTest {
         assertTrue(response.contentAsString.contains("INVALID_TOKEN"))
     }
 
-    @Test
-    fun `deleted backend user cannot call local firebase email verification endpoint`() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource(
+        "GET,/api/me/bootstrap,200",
+        "GET,/api/me/bootstrap/extra,401",
+        "POST,/api/me/bootstrap,401",
+        "GET,/api/me/home/snapshot,401",
+        "POST,/api/me/local-dev/email-verification,401"
+    )
+    fun `deleted accounts may only read the exact bootstrap path`(method: String, path: String, expected: Int) {
         val decodedToken = mock(FirebaseToken::class.java)
 
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token"))
@@ -488,18 +495,19 @@ class FirebaseTokenFilterTest {
                 )
             )
 
-        val request = MockHttpServletRequest("POST", "/api/me/local-dev/email-verification")
+        val request = MockHttpServletRequest(method, path)
         request.addHeader("Authorization", "Bearer valid-token")
         val response = MockHttpServletResponse()
 
         localFilter.doFilter(request, response, MockFilterChain())
 
-        assertEquals(401, response.status)
-        assertTrue(response.contentAsString.contains("ACCOUNT_DELETED"))
+        assertEquals(expected, response.status)
+        if (expected == 401) assertTrue(response.contentAsString.contains("ACCOUNT_DELETED"))
     }
 
-    @Test
-    fun `effective temporary ban rejects active linked user with expiresAt`() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["/api/me", "/api/me/bootstrap", "/api/me/home/snapshot"])
+    fun `effective temporary ban rejects active linked user with expiresAt`(path: String) {
         val expiresAt = OffsetDateTime.parse("2026-09-01T12:00:00Z")
         val decodedToken = decodedToken(
             uid = "firebase-temporary-ban",
@@ -522,7 +530,7 @@ class FirebaseTokenFilterTest {
         val response = MockHttpServletResponse()
 
         localFilter.doFilter(
-            authorizedRequest("GET", "/api/me", "valid-token"),
+            authorizedRequest("GET", path, "valid-token"),
             response,
             MockFilterChain()
         )
@@ -533,8 +541,9 @@ class FirebaseTokenFilterTest {
         assertEquals(null, SecurityContextHolder.getContext().authentication)
     }
 
-    @Test
-    fun `effective permanent ban rejects active linked user without expiresAt`() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["/api/me", "/api/me/bootstrap", "/api/me/home/snapshot"])
+    fun `effective permanent ban rejects active linked user without expiresAt`(path: String) {
         val decodedToken = decodedToken(
             uid = "firebase-permanent-ban",
             email = "permanent-ban@example.com",
@@ -556,7 +565,7 @@ class FirebaseTokenFilterTest {
         val response = MockHttpServletResponse()
 
         localFilter.doFilter(
-            authorizedRequest("GET", "/api/me", "valid-token"),
+            authorizedRequest("GET", path, "valid-token"),
             response,
             MockFilterChain()
         )
