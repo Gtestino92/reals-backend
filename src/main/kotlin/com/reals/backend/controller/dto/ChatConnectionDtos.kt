@@ -315,6 +315,8 @@ data class PutMessageReactionRequest(
     val type: ChatMessageReactionType
 )
 
+data class ChatAudioUrlResponse(val chatId: UUID, val messageId: UUID, val url: String)
+
 data class ChatMessageAudioResponse(
     val url: String,
     val durationMillis: Long,

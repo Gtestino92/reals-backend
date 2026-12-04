@@ -58,6 +58,8 @@ Terminal states:
 - `ABANDONED`
 - `CLOSED`
 
+Retained Second Chat history in `FINISHED`, `EXPIRED` or `ABANDONED` is readable only with a persisted deadline and while server time is strictly before `readOnlyUntil`. Equality denies access. Reads enforce this independently of the scheduler, which owns the transition to `CLOSED`.
+
 ## ConnectionState
 
 Allowed transitions:

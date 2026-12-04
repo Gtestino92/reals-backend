@@ -12,6 +12,8 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 interface UserRepository : JpaRepository<User, UUID> {
+
+    fun existsByIdAndStatus(id: UUID, status: UserStatus): Boolean
     fun existsByEmail(email: String): Boolean
     fun findByEmail(email: String): User?
     fun findByFirebaseUid(firebaseUid: String): User?

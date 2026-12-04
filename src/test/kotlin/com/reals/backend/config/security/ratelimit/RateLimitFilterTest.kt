@@ -52,6 +52,36 @@ class RateLimitFilterTest {
         assertEquals(429, runPostAuth(filter, MockHttpServletRequest("PUT", "$selection/additions")))
     }
 
+    @Test
+    fun `audio renewal shares a dedicated per-user bucket across resources`() {
+        val filter = postAuthFilter()
+        fun renew() = MockHttpServletRequest("GET", "/api/chats/${UUID.randomUUID()}/messages/${UUID.randomUUID()}/audio-url")
+        fun signIn() = setPrincipal(CurrentUserAuthContext(UUID.randomUUID(), "fixture", null, true))
+        signIn()
+        repeat(20) { assertEquals(200, runPostAuth(filter, renew())) }
+        assertEquals(429, runPostAuth(filter, renew()))
+        assertEquals(200, runPostAuth(filter, MockHttpServletRequest("GET", "/api/chats/c/messages")))
+        assertEquals(200, runPostAuth(filter, MockHttpServletRequest("POST", "/api/chats/c/messages")))
+        signIn()
+        assertEquals(200, runPostAuth(filter, renew()))
+        assertEquals(RateLimitGroup.DEFAULT, resolver.resolveGroup(MockHttpServletRequest("POST", renew().requestURI)))
+        assertEquals(RateLimitGroup.DEFAULT, resolver.resolveGroup(MockHttpServletRequest("GET", renew().requestURI + "/extra")))
+        assertEquals("default", preAuthFilter().preAuthenticationRule(renew()).id)
+    }
+
+    @Test
+    fun `renewal refill uses configured tokens and whole periods`() {
+        val resolver = RateLimitRuleResolver(RateLimitProperties(audioUrlRefreshCapacity = 3,
+            audioUrlRefreshRefillTokens = 2, audioUrlRefreshRefillPeriodSeconds = 7))
+        val rule = resolver.resolve(MockHttpServletRequest("GET", "/api/chats/c/messages/m/audio-url"))
+        val start = java.time.Instant.EPOCH
+        val bucket = TokenBucket(rule.capacity, rule.refillTokens, java.time.Duration.ofSeconds(rule.refillPeriodSeconds), start)
+        repeat(3) { assertTrue(bucket.tryConsume(start) is RateLimitDecision.Allowed) }
+        assertTrue(bucket.tryConsume(start.plusMillis(6999)) is RateLimitDecision.Rejected)
+        repeat(2) { assertTrue(bucket.tryConsume(start.plusSeconds(7)) is RateLimitDecision.Allowed) }
+        assertTrue(bucket.tryConsume(start.plusSeconds(7)) is RateLimitDecision.Rejected)
+    }
+
     @AfterEach
     fun clearSecurityContext() {
         SecurityContextHolder.clearContext()

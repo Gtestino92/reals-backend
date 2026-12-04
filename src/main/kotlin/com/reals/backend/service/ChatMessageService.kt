@@ -1,5 +1,6 @@
 package com.reals.backend.service
 
+import com.reals.backend.service.exception.DomainNotFoundException
 import com.reals.backend.domain.Chat
 import com.reals.backend.domain.ChatMessage
 import com.reals.backend.domain.ChatMessageReactionType
@@ -404,15 +405,29 @@ class ChatMessageService(
             page
         }
 
-    fun requireReadableMediaChat(chatId: UUID) {
-        val status = chatRepository.findStatusById(chatId) ?: throw chatAccessService.chatNotFound()
-        chatLifecycleService.validateChatReadable(status)
+    fun findReadableAudio(chatId: UUID, messageId: UUID, userId: UUID): ChatMessage {
+        chatAccessService.requireReadableMediaAccount(userId)
+        val chat = chatAccessService.findByIdForUserOrThrow(chatId, userId)
+        chatLifecycleService.validateChatReadable(chat)
+        return chatMessageRepository.findByIdAndChatSessionId(messageId, chatId)?.takeIf {
+            it.messageType == ChatMessageType.AUDIO &&
+                !it.audioBucket.isNullOrBlank() && !it.audioObjectKey.isNullOrBlank() &&
+                it.audioContentType == "audio/mp4" && it.audioSha256?.length == 64 &&
+                (it.audioDurationMillis ?: 0) > 0 && (it.audioSizeBytes ?: 0) > 0
+        } ?: throw DomainNotFoundException(
+            code = DomainErrorCode.CHAT_AUDIO_NOT_FOUND, message = "Chat audio was not found"
+        )
     }
 
-    fun isReadableHistoryPairBlocked(chatId: UUID): Boolean {
-        val chat = chatAccessService.findByIdOrThrow(chatId)
-        chatLifecycleService.validateChatReadable(chat)
-        return chatAccessService.isChatPairBlocked(chat)
+    fun requireReadableMediaChat(chatId: UUID): OffsetDateTime? {
+        val state = chatRepository.findReadStateById(chatId) ?: throw chatAccessService.chatNotFound()
+        return chatLifecycleService.validateChatReadable(state.chatType, state.status, state.readOnlyUntil)
+    }
+
+    fun isReadableHistoryPairBlocked(chatId: UUID, userId: UUID): Boolean {
+        chatAccessService.requireReadableMediaAccount(userId)
+        requireReadableMediaChat(chatId)
+        return chatAccessService.isChatPairBlocked(chatId)
     }
 
     private fun getMessagesMeasured(

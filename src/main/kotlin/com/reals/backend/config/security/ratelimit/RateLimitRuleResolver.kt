@@ -28,6 +28,10 @@ class RateLimitRuleResolver(
                     refillPeriodSeconds = properties.defaultRefillPeriodSeconds
                 )
 
+            RateLimitGroup.AUDIO_URL_REFRESH ->
+                RateLimitRule(group.id, properties.audioUrlRefreshCapacity, properties.audioUrlRefreshRefillTokens,
+                    properties.audioUrlRefreshRefillPeriodSeconds)
+
             RateLimitGroup.MESSAGES ->
                 RateLimitRule(
                     id = group.id,
@@ -70,6 +74,8 @@ class RateLimitRuleResolver(
         val method = request.method.uppercase()
 
         return when {
+            method == "GET" && AUDIO_URL_PATH.matches(path) -> RateLimitGroup.AUDIO_URL_REFRESH
+
             method == "PUT" && path in CONTACT_IMPORT_PATHS -> RateLimitGroup.CONTACT_IMPORT
 
             method == "POST" && path == "/api/me/provision" ->
@@ -111,6 +117,7 @@ enum class RateLimitGroup(
     CONTACT_IMPORT("contact-import"),
     PROVISION("provision"),
     PASSWORD_RESET("password-reset"),
+    AUDIO_URL_REFRESH("audio-url-refresh"),
     MESSAGES("messages"),
     PROFILE_PHOTO_UPLOADS("profile-photo-uploads"),
     SAFETY_REPORTS("safety-reports")
@@ -121,5 +128,6 @@ fun HttpServletRequest.normalizedPath(): String =
         requestURI.removePrefix(contextPath)
     }
 
+private val AUDIO_URL_PATH = Regex("/api/chats/[^/]+/messages/[^/]+/audio-url")
 private val CONTACT_IMPORT_PATHS = setOf("/api/me/shared-contacts/selection", "/api/me/shared-contacts/selection/additions")
 private val PROFILE_PHOTO_REPLACEMENT_PATH = Regex("^/api/me/profile/photos/[^/]+/file$")

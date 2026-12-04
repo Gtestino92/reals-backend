@@ -423,6 +423,9 @@ security:
     provision-capacity: ${RATE_LIMIT_PROVISION_CAPACITY:10}
     provision-refill-tokens: ${RATE_LIMIT_PROVISION_REFILL_TOKENS:10}
     provision-refill-period-seconds: ${RATE_LIMIT_PROVISION_REFILL_PERIOD_SECONDS:60}
+    audio-url-refresh-capacity: ${RATE_LIMIT_AUDIO_URL_REFRESH_CAPACITY:20}
+    audio-url-refresh-refill-tokens: ${RATE_LIMIT_AUDIO_URL_REFRESH_REFILL_TOKENS:20}
+    audio-url-refresh-refill-period-seconds: ${RATE_LIMIT_AUDIO_URL_REFRESH_REFILL_PERIOD_SECONDS:60}
     message-capacity: ${RATE_LIMIT_MESSAGE_CAPACITY:60}
     message-refill-tokens: ${RATE_LIMIT_MESSAGE_REFILL_TOKENS:60}
     message-refill-period-seconds: ${RATE_LIMIT_MESSAGE_REFILL_PERIOD_SECONDS:60}
