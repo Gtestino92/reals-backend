@@ -874,6 +874,7 @@ class SecondChatConversationLifecycleService(
                 "connectionId" to chat.connectionId
             )
         )
+        connectionService.releaseEngagement(connection.id)
         bumpBoth(connection, "second_chat_conversation_read_only")
     }
 

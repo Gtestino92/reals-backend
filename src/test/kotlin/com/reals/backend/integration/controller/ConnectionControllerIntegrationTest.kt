@@ -665,6 +665,7 @@ class ConnectionControllerIntegrationTest : ControllerIT() {
             val chat = chatRepository.findById(setup.secondChatId).orElseThrow()
             assertEquals(ChatStatus.ABANDONED, chat.status)
             assertEquals(ChatEndReason.SECOND_CHAT_PARTNER_INACTIVITY, chat.endedReason)
+            assertNoConnectionLocks(setup.userAId, setup.userBId)
             assertEquals(fixture.second, chatMessageRepository.findByChatSessionIdOrderBySentAtAsc(setup.secondChatId).size)
             assertEquals(
                 1,

@@ -32,6 +32,13 @@ interface ChatRepository : JpaRepository<Chat, UUID> {
         @Param("chatType") chatType: ChatType
     ): Chat?
 
+    @Query("""
+        select c.connectionId from Chat c where c.id = :chatId
+          and c.chatType = 'SECOND_CHAT' and c.status in ('FINISHED', 'EXPIRED', 'ABANDONED')
+          and c.readOnlyUntil <= :now
+    """)
+    fun findConnectionIdForReadOnlyCleanup(@Param("chatId") chatId: UUID, @Param("now") now: OffsetDateTime): UUID?
+
     @Query("select c.status from Chat c where c.id = :chatId")
     fun findStatusById(
         @Param("chatId") chatId: UUID

@@ -74,12 +74,10 @@ class ConnectionService(
      * locks, while the actionable scheduling phase is activated later.
      */
     fun createFromMatch(match: Match): Connection {
+        userService.lockActiveUsersOrThrow(listOf(match.userAId, match.userBId), "Cannot create connection")
         userBlockService.requirePairNotBlocked(match.userAId, match.userBId)
 
-        connectionRepository.findByMatchId(match.id)?.let { existing ->
-            ensureConnectionLocks(existing)
-            return existing
-        }
+        connectionRepository.findByMatchId(match.id)?.let { return it }
         val now = OffsetDateTime.now()
         val schedulingAvailableAt = now.plusMinutes(schedulingActivationDelayMinutes)
 
@@ -94,7 +92,10 @@ class ConnectionService(
             )
         )
 
-        ensureConnectionLocks(connection)
+        // Only the transaction inserting the Connection may acquire its engagement locks.
+        lockRepository.saveAll(listOf(connection.userAId, connection.userBId).map { userId ->
+            ActiveEngagementLock(userId = userId, engagementId = connection.id, engagementType = EngagementType.CONNECTION)
+        })
         homeStateInvalidationService.bumpBoth(
             userAId = connection.userAId,
             userBId = connection.userBId,
@@ -111,10 +112,10 @@ class ConnectionService(
     fun activateScheduling(connectionId: UUID): Connection {
 
         val connection = findByIdOrThrow(connectionId)
+        userService.lockActiveUsersOrThrow(listOf(connection.userAId, connection.userBId), "Cannot activate scheduling")
         userBlockService.requirePairNotBlocked(connection.userAId, connection.userBId)
 
         if (connection.state == ConnectionState.SCHEDULING_PHASE) {
-            ensureConnectionLocks(connection)
             return connection
         }
 
@@ -130,8 +131,6 @@ class ConnectionService(
         check(!availableAt.isAfter(now)) {
             "Cannot activate scheduling before $availableAt"
         }
-
-        ensureConnectionLocks(connection)
 
         connection.state = ConnectionState.SCHEDULING_PHASE
         connection.schedulingExpiresAt = now.plusMinutes(negotiationDurationMinutes)
@@ -155,43 +154,8 @@ class ConnectionService(
         }
     }
 
-    private fun ensureConnectionLocks(connection: Connection) {
-        userService.lockActiveUsersOrThrow(
-            listOf(connection.userAId, connection.userBId),
-            "Cannot activate scheduling: one or more users were not found"
-        )
-
-        ensureConnectionLock(
-            userId = connection.userAId,
-            connectionId = connection.id
-        )
-        ensureConnectionLock(
-            userId = connection.userBId,
-            connectionId = connection.id
-        )
-    }
-
-    private fun ensureConnectionLock(
-        userId: UUID,
-        connectionId: UUID
-    ) {
-        if (
-            lockRepository.existsByUserIdAndEngagementIdAndEngagementType(
-                userId = userId,
-                engagementId = connectionId,
-                engagementType = EngagementType.CONNECTION
-            )
-        ) {
-            return
-        }
-
-        lockRepository.save(
-            ActiveEngagementLock(
-                userId = userId,
-                engagementId = connectionId,
-                engagementType = EngagementType.CONNECTION
-            )
-        )
+    fun releaseEngagement(connectionId: UUID) {
+        lockRepository.deleteConnectionLocks(connectionId)
     }
 
     /**
@@ -352,7 +316,7 @@ class ConnectionService(
 
         connectionRepository.save(connection)
 
-        lockRepository.deleteByEngagementId(connection.id)
+        releaseEngagement(connection.id)
         homeStateInvalidationService.bumpBoth(
             userAId = connection.userAId,
             userBId = connection.userBId,

@@ -23,6 +23,10 @@ interface ActiveEngagementLockRepository :
     @Query("SELECT MIN(activeLock.createdAt) FROM ActiveEngagementLock activeLock")
     fun findOldestCreatedAt(): OffsetDateTime?
 
+    @Modifying
+    @Query(value = "DELETE FROM active_engagement_locks WHERE engagement_id = :connectionId AND engagement_type = 'CONNECTION'", nativeQuery = true)
+    fun deleteConnectionLocks(@Param("connectionId") connectionId: UUID): Int
+
     fun deleteByEngagementId(
         engagementId: UUID
     )

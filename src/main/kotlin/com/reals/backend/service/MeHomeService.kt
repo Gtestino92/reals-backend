@@ -158,7 +158,9 @@ class MeHomeService(
 
         val activeInteractionsSummary = HomeActiveInteractionsSummaryResponse(
             activeInitialCount = pendingActions.size,
-            activeConnectionCount = nextSteps.count { it.type != HomeNextStepType.SECOND_CHAT_EXPIRED },
+            activeConnectionCount = nextSteps.count {
+                it.type != HomeNextStepType.SECOND_CHAT_EXPIRED && it.type != HomeNextStepType.SECOND_CHAT_READ_ONLY
+            },
             hasPendingSchedulingConnection = hasPendingSchedulingConnection,
             actionableConnectionCount = nextSteps.count { it.requiresAction }
         )

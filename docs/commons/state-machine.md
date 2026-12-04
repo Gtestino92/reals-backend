@@ -159,7 +159,7 @@ limits new Match creation. The Visual Advancement Cap limits future matchmaking
 from recent `VisualReview.createdAt` throughput. Connection capacity limits
 future matchmaking from active `CONNECTION` locks. Existing engagements may
 temporarily take counts above current limits while progressing, and that
-overshoot is valid until later closures release capacity.
+overshoot is valid until engagements terminate and release capacity.
 
 ## Block containment
 
@@ -199,6 +199,12 @@ expiry; equality remains confirmable.
 
 
 ## Second Chat
+
+Connection creation writes both participant locks inside the creation transaction. Match replay and scheduling never insert locks on an existing Connection. The locked conversational or attendance transition releases only its Connection's locks and invalidates both Home projections in the same transaction. Admission sees capacity after commit. Retention cleanup can safely repeat the scoped deletion. Read-only cards remain visible under the participant access policy and contribute zero to the Home active count.
+
+Attendance keeps its Connection-first locking order. Conversation and absolute-timeout handlers serialize on the Chat row and delete locks by engagement type and Connection ID without taking a Connection write lock. Cleanup reads the owning ID, then locks Connection and Chat before rechecking the retention deadline. Request-triggered resolutions return their typed rejection so the lifecycle transaction can commit before HTTP conflict mapping.
+
+For older DEV fixtures, a `CONNECTION` lock whose `engagement_id` joins to a `SECOND_CHAT` Connection with a matching terminal Second Chat and populated `ended_at` consumes a stale slot. Use fresh fixtures when testing admission. No startup repair is required.
 
 Second-chat entry and conversation lifecycle are server-authoritative. Explicit join records attendance; mutual completion, partner inactivity, initial silence, absolute timeout and read-only cleanup are owned by `SecondChatLifecycleJob` and request-triggered lifecycle services. Ordinary mutual/unilateral cancellation is not available for second chats.
 
