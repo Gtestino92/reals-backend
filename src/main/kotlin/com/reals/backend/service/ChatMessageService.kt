@@ -605,13 +605,7 @@ class ChatMessageService(
             throw invalidChatMessage()
         }
 
-        if (
-            normalized.any {
-                (it.isISOControl() && it != '\n') ||
-                    it == '<' ||
-                    it == '>'
-            }
-        ) {
+        if (normalized.any { it.isISOControl() && it != '\n' }) {
             throw invalidChatMessage()
         }
 

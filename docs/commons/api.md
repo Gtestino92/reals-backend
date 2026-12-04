@@ -352,8 +352,9 @@ close the chat globally or affect the other participant's Home.
 Most current-user flows should prefer `@CurrentUserId` instead of accepting arbitrary user ids.
 
 User-generated text fields are plain text. The backend rejects control
-characters and markup delimiters `<` / `>` in profile text, chat messages,
-visual personal messages and cancellation/report details. Frontends must render
+characters and markup delimiters `<` / `>` in profile text,
+visual personal messages and cancellation/report details. First and Second Chat messages
+accept literal angle brackets and line breaks. Frontends must render
 these values as text, not HTML.
 
 ## Profiles

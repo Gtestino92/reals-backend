@@ -206,7 +206,7 @@ data class FirstChatGuidanceResponse(
 data class SendMessageRequest(
     @field:NotBlank
     @field:Size(max = 1000)
-    @field:Pattern(regexp = PlainText.REGEX, message = PlainText.MESSAGE)
+    @field:Pattern(regexp = """^[^\u0000-\u0009\u000B\u000C\u000E-\u001F\u007F-\u009F]*$""", message = "Chat messages may contain line breaks but no other control characters")
     val content: String,
 
     val clientMessageId: UUID? = null,
