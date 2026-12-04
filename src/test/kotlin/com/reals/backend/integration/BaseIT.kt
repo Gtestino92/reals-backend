@@ -435,7 +435,10 @@ abstract class BaseIT {
 
     protected fun createMatchInVisualPhase(): MatchFixture {
         val setup = createMatchInDelayedVisualPhase()
-        visualReviewService.makeAvailableNowForTest(setup.matchId)
+        val review = visualReviewService.makeAvailableNowForTest(setup.matchId)
+        // Keep the fixture inside the window even when the database rounds timestamps up.
+        review.availableAt = review.availableAt.minusSeconds(1)
+        visualReviewRepository.saveAndFlush(review)
 
         return setup
     }

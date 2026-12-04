@@ -426,13 +426,31 @@ internal object MatchmakingSqlFragments {
             )
     """
 
+    // Retention cleanup preserves ended_at. An unactivated chat closed directly has no retained outcome.
+    private const val TERMINAL_SECOND_CHAT_JOIN = """
+        LEFT JOIN chats ended ON ended.connection_id = c.id AND ended.match_id = c.match_id
+            AND ended.chat_type = 'SECOND_CHAT' AND ended.ended_at IS NOT NULL
+            AND c.state IN ('SECOND_CHAT', 'CLOSED')
+            AND (ended.status IN ('FINISHED', 'EXPIRED', 'ABANDONED')
+                 OR (ended.status = 'CLOSED' AND ended.ended_reason IN (
+                     'SECOND_CHAT_READ_ONLY_EXPIRED', 'SECOND_CHAT_MUTUAL_COMPLETION',
+                     'SECOND_CHAT_PARTNER_INACTIVITY', 'SECOND_CHAT_NO_CONVERSATION_STARTED', 'SECOND_CHAT_NO_SHOW'
+                 )))
+    """
+    private const val ACTIVE_CONNECTION = "(c.state <> 'CLOSED' AND ended.id IS NULL)"
+    private const val HISTORICAL_CONNECTION = """
+        (ended.ended_at > :previousPairingCutoff
+         OR (ended.id IS NULL AND c.state = 'CLOSED' AND c.updated_at > :previousPairingCutoff))
+    """
+
     val PAIR_ACTIVE_CONNECTION_EXCLUSION: String
         get() = """
             AND NOT EXISTS (
                 SELECT 1
                 FROM connections c
+                $TERMINAL_SECOND_CHAT_JOIN
                 WHERE ${UNORDERED_QUEUE_PAIR_CONNECTION}
-                AND c.state <> 'CLOSED'
+                AND $ACTIVE_CONNECTION
             )
     """
 
@@ -441,13 +459,11 @@ internal object MatchmakingSqlFragments {
             AND NOT EXISTS (
                 SELECT 1
                 FROM connections c
+                $TERMINAL_SECOND_CHAT_JOIN
                 WHERE ${UNORDERED_QUEUE_PAIR_CONNECTION}
                 AND (
-                    c.state <> 'CLOSED'
-                    OR (
-                        c.state = 'CLOSED'
-                        AND c.updated_at > :previousPairingCutoff
-                    )
+                    $ACTIVE_CONNECTION
+                    OR $HISTORICAL_CONNECTION
                 )
             )
     """
@@ -457,9 +473,9 @@ internal object MatchmakingSqlFragments {
             AND NOT EXISTS (
                 SELECT 1
                 FROM connections c
+                $TERMINAL_SECOND_CHAT_JOIN
                 WHERE ${UNORDERED_QUEUE_PAIR_CONNECTION}
-                AND c.state = 'CLOSED'
-                AND c.updated_at > :previousPairingCutoff
+                AND $HISTORICAL_CONNECTION
             )
     """
 
@@ -539,8 +555,9 @@ internal object MatchmakingSqlFragments {
         EXISTS (
             SELECT 1
             FROM connections c
+            $TERMINAL_SECOND_CHAT_JOIN
             WHERE ${UNORDERED_PARAM_PAIR_CONNECTION}
-            AND c.state <> 'CLOSED'
+            AND $ACTIVE_CONNECTION
         )
     """
 
@@ -632,9 +649,9 @@ internal object MatchmakingSqlFragments {
         EXISTS (
             SELECT 1
             FROM connections c
+            $TERMINAL_SECOND_CHAT_JOIN
             WHERE ${UNORDERED_PARAM_PAIR_CONNECTION}
-            AND c.state = 'CLOSED'
-            AND c.updated_at > :previousPairingCutoff
+            AND $HISTORICAL_CONNECTION
         )
     """
 

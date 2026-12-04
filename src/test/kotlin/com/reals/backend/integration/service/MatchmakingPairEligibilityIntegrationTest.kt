@@ -348,6 +348,48 @@ class MatchmakingPairEligibilityIntegrationTest : BaseIT() {
         assertEquals(null, blockingReason(boundary.first, boundary.second, now))
     }
 
+    @Test
+    fun `retained and cleaned history share the exact conversational cutoff`() {
+        val now = fixedNow()
+        val cutoff = matchmakingPairEligibilityService.previousPairingCutoff(now)
+        val (a, b) = createQueuedCompatiblePair("retained")
+        val connection = saveConnection(a, b, ConnectionState.SECOND_CHAT, now)
+        val chat = chatRepository.saveAndFlush(Chat(
+            matchId = connection.matchId, connectionId = connection.id, chatType = ChatType.SECOND_CHAT,
+            status = ChatStatus.FINISHED, endedReason = ChatEndReason.SECOND_CHAT_MUTUAL_COMPLETION,
+            endedAt = cutoff, timeoutAt = cutoff, readOnlyUntil = now.plusDays(2)
+        ))
+        for (state in listOf(ConnectionState.SECOND_CHAT, ConnectionState.CLOSED)) {
+            connection.state = state
+            connectionRepository.saveAndFlush(connection)
+            if (state == ConnectionState.CLOSED) chat.status = ChatStatus.CLOSED
+            chatRepository.saveAndFlush(chat)
+            for (seconds in listOf(-1L, 0L, 1L)) {
+                val observedAt = now.plusSeconds(seconds)
+                val eligible = seconds >= 0
+                assertEquals(eligible, matchmakingPairEligibilityService.isPairEligible(a, b, observedAt), "$state at $observedAt")
+                assertEquals(eligible, queryContainsPair(a, b, observedAt), "$state at $observedAt")
+            }
+        }
+    }
+
+    @Test
+    fun `missing terminal time preserves open and closed protection`() {
+        val now = fixedNow()
+        for (state in listOf(ConnectionState.SECOND_CHAT, ConnectionState.CLOSED)) {
+            val (a, b) = createQueuedCompatiblePair("missing-end-$state")
+            val connection = saveConnection(a, b, state, now)
+            chatRepository.saveAndFlush(Chat(
+                matchId = connection.matchId, connectionId = connection.id, chatType = ChatType.SECOND_CHAT,
+                status = ChatStatus.EXPIRED, timeoutAt = now.minusDays(60)
+            ))
+            val expected = if (state == ConnectionState.CLOSED) MatchmakingPairBlockingReason.PREVIOUS_PAIRING_COOLDOWN
+                else MatchmakingPairBlockingReason.ACTIVE_INTERACTION
+            assertEquals(expected, blockingReason(a, b, now))
+            assertFalse(queryContainsPair(a, b, now))
+        }
+    }
+
     private fun createQueuedCompatiblePair(prefix: String): Pair<UUID, UUID> {
         val userA = createActiveProfile(
             email = "$prefix-a-${UUID.randomUUID()}@example.com",

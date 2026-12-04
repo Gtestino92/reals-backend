@@ -578,17 +578,14 @@ class SecondChatLifecycleService(
             connectionService.closeConnection(connection.id)
             return
         }
-        if (chat.status == ChatStatus.CLOSED) {
-            return
-        }
-        if (chat.status != ChatStatus.ABANDONED) {
-            chat.status = ChatStatus.ABANDONED
-            chat.endedReason = ChatEndReason.SECOND_CHAT_NO_SHOW
-            chat.endedAt = now
-            chat.readOnlyUntil = now.plusMinutes(secondChatReadOnlyRetentionMinutes)
-            chatRepository.save(chat)
-            recordChatEnded(chat)
-        }
+        if (chat.status != ChatStatus.ACTIVE && chat.status != ChatStatus.AVAILABLE) return
+        chat.status = ChatStatus.ABANDONED
+        chat.endedReason = ChatEndReason.SECOND_CHAT_NO_SHOW
+        chat.endedAt = now
+        chat.readOnlyUntil = now.plusMinutes(secondChatReadOnlyRetentionMinutes)
+        chatRepository.save(chat)
+        recordChatEnded(chat)
+        connectionService.releaseEngagement(connection.id)
         homeStateInvalidationService.bumpBoth(
             userAId = connection.userAId,
             userBId = connection.userBId,

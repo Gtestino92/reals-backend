@@ -2890,7 +2890,7 @@ components:
           type: integer
           format: int32
           minimum: 0
-          description: Visible active/actionable connection next steps. Recent SECOND_CHAT_EXPIRED history is returned in nextSteps[] but is not counted here.
+          description: Visible active/actionable connection next steps. SECOND_CHAT_EXPIRED and SECOND_CHAT_READ_ONLY cards remain visible in nextSteps[] and are excluded from this count.
         hasPendingSchedulingConnection:
           type: boolean
           description: True when at least one non-dismissed, non-blocked connection is internally waiting for scheduling preparation. This is intentionally boolean to avoid exposing exact internal counts.
@@ -2898,7 +2898,7 @@ components:
           type: integer
           format: int32
           minimum: 0
-          description: Visible active/actionable connection next steps. Recent SECOND_CHAT_EXPIRED history is returned in nextSteps[] but is not counted here.
+          description: Visible connection next steps requiring action.
     HomeMatchmakingResponse:
       type: object
       required: [inQueue, canSearch]

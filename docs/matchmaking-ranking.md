@@ -229,6 +229,8 @@ ineligible, the processor tries the next candidate in the same weighted order.
 
 ## Current Compatibility Behavior
 
+A retained terminal Second Chat releases active capacity immediately. For this pair, historical exclusion uses `chats.ended_at > previousPairingCutoff` before and after cleanup. Equality permits rematching. Direct closure without a completed Second Chat uses `connections.updated_at`. A missing terminal timestamp keeps an open Connection active.
+
 `BasicCompatibilityScorer` is currently binary:
 
 ```text

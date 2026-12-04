@@ -149,7 +149,7 @@ Candidate pairs are processed by `MatchmakingProcessorService`, normally through
 
 Pair exclusion has three separate meanings:
 
-- Active-pair uniqueness is always on, including local profiles. A pair cannot be matched again while they have `CHAT_ACTIVE`, `VISUAL_PHASE`, a `VISUAL_APPROVED` match without a connection, or any non-`CLOSED` connection.
+- When active duplicates are disabled, a pair cannot be matched again while they have `CHAT_ACTIVE`, `VISUAL_PHASE`, a `VISUAL_APPROVED` match without a connection, or an open connection without a terminal Second Chat.
 - Previous-pairing cooldown is temporary and controlled by `matchmaking.exclude-previous-pairing`. By default, completed pairs can match again immediately in dev and local repeatable profiles. Prod applies the historical cooldown. General terminal outcomes use `matchmaking.previous-pairing-cooldown-days` (30 by default); first-chat automatic timeout or inactivity abandonment uses `matchmaking.first-chat-expiration-cooldown-days` (7 by default); first-chat decision mismatch uses `matchmaking.first-chat-decision-mismatch-cooldown-days` (7 by default).
 - User blocks are permanent exclusions in either direction. Normal chat rejection, visual rejection, expiration, scheduling failure and connection closure do not create blocks.
 
@@ -530,7 +530,7 @@ conversation actions when initial silence or partner inactivity is already due,
 but it does not persist terminal state. Active second-chat absolute timeout still
 sets `EXPIRED / ABSOLUTE_TIMEOUT` and is reliability-neutral. `FINISHED`, `ABANDONED` and `EXPIRED` are read-only until
 retention cleanup; when `readOnlyUntil` is reached, the same job marks the chat
-`CLOSED`, closes the connection and releases locks. Ordinary second-chat mutual
+`CLOSED` and closes the connection. Capacity was released when the chat ended. Ordinary second-chat mutual
 and unilateral cancellation are unavailable; safety report and manual block
 remain available. First-chat timeout and cancellation semantics are unchanged.
 
@@ -550,7 +550,7 @@ Admins can also dismiss a report as abusive or unjustified. That resolution crea
 
 ## 10. Completion
 
-A connection eventually reaches `CLOSED`. Closure releases active connection locks, so users are no longer counted against the connection limit for that interaction.
+A connection eventually reaches `CLOSED`. Direct closure releases its engagement locks. For retained Second Chats, the terminal Chat transition already released capacity.
 
 ## 11. Manual block
 

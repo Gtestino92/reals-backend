@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.context.TestPropertySource
+import java.time.OffsetDateTime
 import java.util.UUID
 
 @TestPropertySource(
@@ -127,6 +128,21 @@ class EngagementCapacityAdmissionIntegrationTest : BaseIT() {
         assertNotNull(connectionRepository.findByMatchId(setup.matchId))
         assertEquals(4, lockRepository.countByUserIdAndEngagementType(setup.userAId, EngagementType.CONNECTION))
         assertEquals(MatchState.VISUAL_APPROVED, matchRepository.findById(setup.matchId).orElseThrow().state)
+    }
+
+    @Test
+    fun `terminal second chat frees a slot while unrelated engagement locks survive cleanup`() {
+        val setup = createActiveSecondChat()
+        saveLocks(setup.userAId, EngagementType.CONNECTION, 3)
+        saveLocks(setup.userAId, EngagementType.MATCH, 1)
+        assertFalse(matchmakingAvailabilityService.availabilityForUserNotInQueue(setup.userAId).canSearch)
+        chatRepository.updateTimeoutAt(setup.secondChatId, OffsetDateTime.now().minusSeconds(1))
+        assertTrue(chatLifecycleService.expireSecondChatToReadOnly(setup.secondChatId))
+        assertTrue(matchmakingAvailabilityService.availabilityForUserNotInQueue(setup.userAId).canSearch)
+        chatRepository.updateReadOnlyUntil(setup.secondChatId, OffsetDateTime.now().minusSeconds(1))
+        assertTrue(chatLifecycleService.closeExpiredReadOnlySecondChat(setup.secondChatId))
+        assertEquals(3, lockRepository.countByUserIdAndEngagementType(setup.userAId, EngagementType.CONNECTION))
+        assertEquals(1, lockRepository.countByUserIdAndEngagementType(setup.userAId, EngagementType.MATCH))
     }
 
     @Test

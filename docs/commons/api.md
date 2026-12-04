@@ -278,15 +278,11 @@ Home also returns `activeInteractionsSummary`:
 - `activeInitialCount`: visible pending initial-stage actions for the current
   user. It does not count an interaction while the current user is only waiting
   for the other person's hidden decision.
-- `activeConnectionCount`: visible active/actionable connection next steps.
-  Recent `SECOND_CHAT_EXPIRED` history is returned in `nextSteps[]` but is not
-  counted here.
+- `activeConnectionCount`: visible active connection next steps. Read-only and expired cards are excluded.
 - `hasPendingSchedulingConnection`: boolean that indicates at least one
   non-dismissed, non-blocked connection is internally waiting for scheduling
   preparation. It intentionally avoids exposing an exact internal count.
-- `actionableConnectionCount`: visible active/actionable connection next steps.
-  Recent `SECOND_CHAT_EXPIRED` history is returned in `nextSteps[]` but is not
-  counted here.
+- `actionableConnectionCount`: visible connection next steps requiring action.
 
 The lightweight pending endpoint intentionally omits partner summaries. Clients
 that need full profile/matchmaking context should call `GET /api/me/home`,

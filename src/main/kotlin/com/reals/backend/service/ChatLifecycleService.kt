@@ -247,7 +247,7 @@ class ChatLifecycleService(
     }
 
     fun expireSecondChatToReadOnly(chatId: UUID): Boolean {
-        val chat = findByIdOrThrow(chatId)
+        val chat = findByIdForUpdateOrThrow(chatId)
 
         if (chat.chatType != ChatType.SECOND_CHAT || chat.status != ChatStatus.ACTIVE) {
             return false
@@ -265,6 +265,7 @@ class ChatLifecycleService(
         chatRepository.save(chat)
         chat.connectionId?.let { connectionId ->
             val connection = connectionService.findByIdOrThrow(connectionId)
+            connectionService.releaseEngagement(connectionId)
             homeStateInvalidationService.bumpBoth(
                 userAId = connection.userAId,
                 userBId = connection.userBId,
@@ -276,7 +277,9 @@ class ChatLifecycleService(
     }
 
     fun closeExpiredReadOnlySecondChat(chatId: UUID): Boolean {
-        val chat = findByIdOrThrow(chatId)
+        val connectionId = chatRepository.findConnectionIdForReadOnlyCleanup(chatId, OffsetDateTime.now()) ?: return false
+        connectionService.lockByIdOrThrow(connectionId)
+        val chat = findByIdForUpdateOrThrow(chatId)
 
         if (
             chat.chatType != ChatType.SECOND_CHAT ||

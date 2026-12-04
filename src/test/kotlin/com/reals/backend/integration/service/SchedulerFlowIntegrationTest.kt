@@ -796,6 +796,7 @@ class SchedulerFlowIntegrationTest : BaseIT() {
         assertEquals(ChatStatus.ABANDONED, chat.status)
         assertEquals(ChatEndReason.SECOND_CHAT_NO_SHOW, chat.endedReason)
         assertNotNull(chat.endedAt)
+        assertNoConnectionLocks(setup.userAId, setup.userBId)
         assertNotNull(chat.readOnlyUntil)
         assertEquals(1, chatService.getMessages(chat.id, setup.userAId).size)
         val sendError = assertThrows(DomainConflictException::class.java) {
@@ -940,6 +941,7 @@ class SchedulerFlowIntegrationTest : BaseIT() {
         val chat = chatRepository.findById(chatId).orElseThrow()
         assertEquals(ChatStatus.FINISHED, chat.status)
         assertEquals(ChatEndReason.SECOND_CHAT_MUTUAL_COMPLETION, chat.endedReason)
+        assertNoConnectionLocks(setup.userAId, setup.userBId)
         assertNotNull(chat.readOnlyUntil)
         assertEquals(2, completionEventCount(setup.connectionId))
         assertEquals(2, chatService.getMessages(chatId, setup.userAId).size)
@@ -1401,6 +1403,7 @@ class SchedulerFlowIntegrationTest : BaseIT() {
         assertTrue(secondChatConversationLifecycleService.processAutomaticInactivity(inactive.secondChatId, last.sentAt.plusMinutes(10)))
         assertFalse(secondChatConversationLifecycleService.processAutomaticInactivity(inactive.secondChatId, last.sentAt.plusMinutes(11)))
         assertEquals(ChatEndReason.SECOND_CHAT_PARTNER_INACTIVITY, chatRepository.findById(inactive.secondChatId).orElseThrow().endedReason)
+        assertNoConnectionLocks(inactive.userAId, inactive.userBId)
         assertEquals(1, abandonedAfterJoinEventCount(inactive.userBId, inactive.connectionId))
         assertEquals(0, abandonedAfterJoinEventCount(inactive.userAId, inactive.connectionId))
 
@@ -1410,6 +1413,7 @@ class SchedulerFlowIntegrationTest : BaseIT() {
         assertTrue(secondChatConversationLifecycleService.processInitialSilence(silent.secondChatId, silentStartedAt.plusMinutes(10)))
         assertFalse(secondChatConversationLifecycleService.processInitialSilence(silent.secondChatId, silentStartedAt.plusMinutes(11)))
         assertEquals(ChatEndReason.SECOND_CHAT_NO_CONVERSATION_STARTED, chatRepository.findById(silent.secondChatId).orElseThrow().endedReason)
+        assertNoConnectionLocks(silent.userAId, silent.userBId)
         assertEquals(1, noConversationStartedEventCount(silent.userAId, silent.connectionId))
         assertEquals(1, noConversationStartedEventCount(silent.userBId, silent.connectionId))
     }
@@ -1466,6 +1470,7 @@ class SchedulerFlowIntegrationTest : BaseIT() {
         val secondChat = chatRepository.findById(setup.secondChatId).orElseThrow()
         assertEquals(ChatStatus.EXPIRED, secondChat.status)
         assertEquals(ChatEndReason.ABSOLUTE_TIMEOUT, secondChat.endedReason)
+        assertNoConnectionLocks(setup.userAId, setup.userBId)
         assertNotNull(secondChat.endedAt)
         assertNotNull(secondChat.readOnlyUntil)
         assertTrue(secondChat.readOnlyUntil!!.isAfter(OffsetDateTime.now()))

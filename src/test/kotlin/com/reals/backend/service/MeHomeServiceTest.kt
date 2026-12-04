@@ -428,7 +428,7 @@ class MeHomeServiceTest {
         val response = service.getHome(userId)
 
         assertEquals(HomeNextStepType.SECOND_CHAT_READ_ONLY, response.nextSteps.single().type)
-        assertEquals(1, response.activeInteractionsSummary.activeConnectionCount)
+        assertEquals(0, response.activeInteractionsSummary.activeConnectionCount)
     }
 
     @Test

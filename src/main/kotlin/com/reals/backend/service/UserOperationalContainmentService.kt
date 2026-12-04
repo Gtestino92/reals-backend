@@ -163,7 +163,7 @@ class UserOperationalContainmentService(
             }
             connectionRepository.saveAll(connections)
             connections.forEach {
-                activeEngagementLockRepository.deleteByEngagementId(it.id)
+                activeEngagementLockRepository.deleteConnectionLocks(it.id)
             }
         }
 
