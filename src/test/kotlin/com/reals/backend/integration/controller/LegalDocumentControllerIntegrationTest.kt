@@ -1,5 +1,6 @@
 package com.reals.backend.integration.controller
 
+import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.domain.AuditAggregateType
 import com.reals.backend.domain.AuditEventType
 import com.reals.backend.domain.LegalDocumentAction
@@ -65,6 +66,7 @@ class LegalDocumentControllerIntegrationTest : ControllerIT() {
             get("/api/me/legal-status")
                 .with(authenticatedAs(user.id))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.requirementsSatisfied", equalTo(false)))
             .andExpect(jsonPath("$.documents[0].type", equalTo("TERMS_OF_USE")))

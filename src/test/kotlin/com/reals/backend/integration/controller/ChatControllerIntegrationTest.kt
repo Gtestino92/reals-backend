@@ -1,5 +1,6 @@
 package com.reals.backend.integration.controller
 
+import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.domain.ChatContinueDecision
 import com.reals.backend.domain.ChatExitReason
 import com.reals.backend.domain.ChatExitRequestStatus
@@ -119,6 +120,7 @@ class ChatControllerIntegrationTest : ControllerIT() {
             get("/api/chats/${setup.firstChatId}")
                 .with(authenticatedAs(setup.userAId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.inactivityExpiresAt").exists())
             .andReturn()
@@ -184,6 +186,7 @@ class ChatControllerIntegrationTest : ControllerIT() {
             get("/api/chats/${setup.firstChatId}/messages")
                 .with(authenticatedAs(setup.userAId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$", hasSize<Any>(2)))
             .andExpect(jsonPath("$[0].senderId", equalTo(setup.userAId.toString())))
@@ -524,10 +527,15 @@ class ChatControllerIntegrationTest : ControllerIT() {
         )
         chatService.expireSecondChatToReadOnly(setup.secondChatId)
 
+        mockMvc.perform(get("/api/chats/${setup.secondChatId}").with(authenticatedAs(setup.userAId)))
+            .andExpect(status().isOk)
+            .andExpect(hasNoStore())
+
         mockMvc.perform(
             get("/api/chats/${setup.secondChatId}/messages?limit=1")
                 .with(authenticatedAs(setup.userAId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$", hasSize<Any>(1)))
             .andExpect(jsonPath("$[0].content", equalTo("Mensaje retenido")))
@@ -554,6 +562,7 @@ class ChatControllerIntegrationTest : ControllerIT() {
             get("/api/chats/${setup.firstChatId}/messages?after=$otherMessageId")
                 .with(authenticatedAs(setup.userAId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.code", equalTo("CHAT_NOT_AVAILABLE")))
     }
@@ -567,6 +576,7 @@ class ChatControllerIntegrationTest : ControllerIT() {
             get("/api/chats/${setup.firstChatId}/messages")
                 .with(authenticatedAs(stranger.id))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isForbidden)
             .andExpect(jsonPath("$.error", equalTo("Forbidden")))
     }

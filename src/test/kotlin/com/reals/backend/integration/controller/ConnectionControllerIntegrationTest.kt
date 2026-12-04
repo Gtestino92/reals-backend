@@ -1,5 +1,6 @@
 package com.reals.backend.integration.controller
 
+import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.domain.ChatEndReason
 import com.reals.backend.domain.ChatStatus
 import com.reals.backend.domain.ChatType
@@ -153,6 +154,7 @@ class ConnectionControllerIntegrationTest : ControllerIT() {
             get("/api/connections/${setup.connectionId}/negotiation")
                 .with(authenticatedAs(setup.userAId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.status", equalTo(NegotiationStatus.CONFIRMED.name)))
             .andExpect(jsonPath("$.confirmedDateTime").exists())
@@ -416,6 +418,7 @@ class ConnectionControllerIntegrationTest : ControllerIT() {
             get("/api/connections/${setup.connectionId}/second-chat/status")
                 .with(authenticatedAs(setup.userAId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.serverTime").exists())
             .andExpect(jsonPath("$.canClaimPartnerNoShow", equalTo(true)))
@@ -904,6 +907,7 @@ class ConnectionControllerIntegrationTest : ControllerIT() {
             get("/api/connections/${setup.connectionId}/chat")
                 .with(authenticatedAs(setup.userAId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.code", equalTo("SECOND_CHAT_EXPIRED")))
 

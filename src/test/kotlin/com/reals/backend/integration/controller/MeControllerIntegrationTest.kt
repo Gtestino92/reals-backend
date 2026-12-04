@@ -1,5 +1,6 @@
 package com.reals.backend.integration.controller
 
+import com.reals.backend.config.security.hasNoStore
 import com.jayway.jsonpath.JsonPath
 import com.reals.backend.config.security.authentication.FirebaseSignInProvider
 import com.reals.backend.domain.ChatEndReason
@@ -449,12 +450,14 @@ class MeControllerIntegrationTest : ControllerIT() {
             get("/api/me/home")
                 .with(authenticatedAs(userId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
 
         mockMvc.perform(
             get("/api/me/home/status")
                 .with(authenticatedAs(userId))
         )
+            .andExpect(hasNoStore())
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.version", equalTo(dirtyStatus.version.toInt())))
             .andExpect(jsonPath("$.dirty", equalTo(false)))
