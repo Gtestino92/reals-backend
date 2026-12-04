@@ -293,7 +293,7 @@ class FirebaseTokenFilter(
 
         return (
             request.method.equals("GET", ignoreCase = true) &&
-                path == "/api/me"
+                (path == "/api/me" || path == "/api/me/bootstrap")
         ) || (
             request.method.equals("POST", ignoreCase = true) &&
             path == "/api/me/reactivation"

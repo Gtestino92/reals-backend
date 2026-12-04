@@ -14,6 +14,7 @@ import com.reals.backend.controller.dto.HomePendingActionLiteResponse
 import com.reals.backend.controller.dto.HomePendingActionType
 import com.reals.backend.controller.dto.HomePendingSecondChatLiteResponse
 import com.reals.backend.controller.dto.HomePendingStateResponse
+import com.reals.backend.controller.dto.HomeProfile
 import com.reals.backend.controller.dto.HomeResponse
 import com.reals.backend.controller.dto.PartnerSummaryResponse
 import com.reals.backend.domain.Chat
@@ -76,6 +77,7 @@ class MeHomeService(
 
     data class HomeProjection(
         val home: HomeResponse,
+        val profile: HomeProfile?,
         val nextRefreshAt: OffsetDateTime?
     )
 
@@ -106,7 +108,9 @@ class MeHomeService(
         }
 
     private fun getHomeProjectionMeasured(userId: UUID): HomeProjection {
-        val profileStatus = profileRepository.findByUserId(userId)?.status
+        val profile = profileRepository.findByUserId(userId)?.let {
+            HomeProfile(it.id, it.userId, it.status, it.displayName)
+        }
         val inQueue = queueRepository.existsByUserId(userId)
         val snapshot = loadHomeOperationalSnapshot(userId)
 
@@ -171,8 +175,9 @@ class MeHomeService(
         )
 
         return HomeProjection(
+            profile = profile,
             home = HomeResponse(
-                profileStatus = profileStatus,
+                profileStatus = profile?.status,
                 matchmaking = HomeMatchmakingResponse(
                     inQueue = inQueue,
                     canSearch = matchmakingAvailability.canSearch,
