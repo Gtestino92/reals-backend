@@ -6,6 +6,7 @@ import com.reals.backend.service.ChatMessageReplyPreview
 import com.reals.backend.service.FirstChatGuidanceProgressionAction
 import com.reals.backend.service.FirstChatGuidanceState
 import com.reals.backend.validation.PlainText
+import com.fasterxml.jackson.annotation.JsonInclude
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
@@ -486,12 +487,20 @@ data class SecondChatAttendanceResponse(
     val mustRespondToPartner: Boolean,
     val lastMessageAt: OffsetDateTime?,
     val lastMessageSenderId: UUID?,
-    val audioPolicy: ChatAudioPolicyResponse? = null
+    val audioPolicy: ChatAudioPolicyResponse? = null,
+    /**
+     * Chat resource identity and lifecycle fields, populated only by GET second-chat status once the chat exists.
+     * Read separately from the attendance view, so it is not a transactional snapshot of the other fields.
+     * Omitted from mutation responses and before chat materialization.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val chatMetadata: SecondChatStatusChatMetadataResponse? = null
 ) {
     companion object {
         fun from(
             view: com.reals.backend.service.SecondChatLifecycleService.SecondChatAttendanceView,
-            audioPolicy: ChatAudioPolicyResponse? = null
+            audioPolicy: ChatAudioPolicyResponse? = null,
+            chatMetadata: SecondChatStatusChatMetadataResponse? = null
         ) =
             SecondChatAttendanceResponse(
                 connectionId = view.connectionId,
@@ -524,7 +533,36 @@ data class SecondChatAttendanceResponse(
                 mustRespondToPartner = view.conversation.mustRespondToPartner,
                 lastMessageAt = view.conversation.lastMessageAt,
                 lastMessageSenderId = view.conversation.lastMessageSenderId,
-                audioPolicy = audioPolicy
+                audioPolicy = audioPolicy,
+                chatMetadata = chatMetadata
+            )
+    }
+}
+
+data class SecondChatStatusChatMetadataResponse(
+    val id: UUID,
+    val matchId: UUID,
+    val connectionId: UUID?,
+    val chatType: ChatType,
+    val status: ChatStatus,
+    val timeoutAt: OffsetDateTime,
+    val expiresAt: OffsetDateTime,
+    val endedAt: OffsetDateTime?,
+    val readOnlyUntil: OffsetDateTime?
+) {
+    companion object {
+        fun from(c: Chat) =
+            SecondChatStatusChatMetadataResponse(
+                id = c.id,
+                matchId = c.matchId,
+                connectionId = c.connectionId,
+                chatType = c.chatType,
+                status = c.status,
+                timeoutAt = c.timeoutAt,
+                // Same alias semantics as ChatResponse.expiresAt.
+                expiresAt = c.timeoutAt,
+                endedAt = c.endedAt,
+                readOnlyUntil = c.readOnlyUntil
             )
     }
 }

@@ -1749,7 +1749,7 @@ paths:
     get:
       tags: [Connections]
       summary: Get authoritative second-chat status
-      description: Side-effect-free status view with server-computed join eligibility, no-show compatibility fields, generic active resolution request, mutual-completion eligibility/cooldown, inactivity deadlines and read-only terminal metadata. Expired pending requests suppress invalid actions but polling does not mutate lifecycle state.
+      description: Side-effect-free status view with server-computed join eligibility, no-show compatibility fields, generic active resolution request, mutual-completion eligibility/cooldown, inactivity deadlines and read-only terminal metadata. Expired pending requests suppress invalid actions but polling does not mutate lifecycle state. Once the second chat exists, the response also carries `chatMetadata`, projected from the same participant-authorized chat read that computes `audioPolicy`.
       parameters:
         - $ref: '#/components/parameters/ConnectionId'
       responses:
@@ -4250,6 +4250,33 @@ components:
           allOf:
             - $ref: '#/components/schemas/ChatAudioPolicyResponse'
           nullable: true
+        chatMetadata:
+          allOf:
+            - $ref: '#/components/schemas/SecondChatStatusChatMetadataResponse'
+          description: >-
+            Optional, additive. Present only on `GET /api/connections/{connectionId}/second-chat/status`
+            when the second chat exists; omitted before chat materialization and from all second-chat
+            mutation responses (join, no-show claim, completion request/decision, inactivity claim).
+            Values come from the authorized chat entity, not from the attendance fields. The chat is read
+            separately from the attendance view, so the two are not a transactional snapshot; clients
+            must keep validating consistency (for example `chatMetadata.id == chatId`).
+    SecondChatStatusChatMetadataResponse:
+      type: object
+      description: Subset of `ChatResponse` identity and lifecycle fields with identical semantics.
+      required: [id, matchId, chatType, status, timeoutAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        matchId: { type: string, format: uuid }
+        connectionId: { type: string, format: uuid, nullable: true }
+        chatType: { $ref: '#/components/schemas/ChatType' }
+        status: { $ref: '#/components/schemas/ChatStatus' }
+        timeoutAt: { type: string, format: date-time }
+        expiresAt:
+          type: string
+          format: date-time
+          description: Alias of `timeoutAt`, as in `ChatResponse`.
+        endedAt: { type: string, format: date-time, nullable: true }
+        readOnlyUntil: { type: string, format: date-time, nullable: true }
     AddProposalRequest:
       type: object
       required: [expectedRoundNumber, proposedDateTimes]
