@@ -11,6 +11,7 @@ import com.reals.backend.controller.dto.ScheduleProposalResponse
 import com.reals.backend.controller.dto.SecondChatAttendanceResponse
 import com.reals.backend.controller.dto.SecondChatCompletionDecisionRequest
 import com.reals.backend.controller.dto.ChatAudioPolicyResponse
+import com.reals.backend.controller.dto.SecondChatStatusChatMetadataResponse
 import com.reals.backend.service.ChatService
 import com.reals.backend.service.ChatAudioPolicyService
 import com.reals.backend.service.ConnectionService
@@ -118,7 +119,8 @@ class ConnectionController(
                     connectionId = connectionId,
                     userId = userId
                 ),
-                userId = userId
+                userId = userId,
+                includeChatMetadata = true
             )
         )
 
@@ -332,15 +334,21 @@ class ConnectionController(
 
     private fun secondChatAttendanceResponse(
         view: SecondChatLifecycleService.SecondChatAttendanceView,
-        userId: UUID
+        userId: UUID,
+        includeChatMetadata: Boolean = false
     ): SecondChatAttendanceResponse {
-        val audioPolicy = view.chatId
+        // One authorized lookup feeds both the audio policy and the optional chat metadata projection.
+        val chat = view.chatId
             ?.let { chatService.findByIdForUserOrThrow(chatId = it, userId = userId) }
-            ?.let { ChatAudioPolicyResponse.from(chatAudioPolicyService.policyFor(chat = it, userId = userId)) }
 
         return SecondChatAttendanceResponse.from(
             view = view,
-            audioPolicy = audioPolicy
+            audioPolicy = chat?.let {
+                ChatAudioPolicyResponse.from(chatAudioPolicyService.policyFor(chat = it, userId = userId))
+            },
+            chatMetadata = chat
+                ?.takeIf { includeChatMetadata }
+                ?.let { SecondChatStatusChatMetadataResponse.from(it) }
         )
     }
 }

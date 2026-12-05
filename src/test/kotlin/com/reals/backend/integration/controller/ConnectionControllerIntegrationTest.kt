@@ -1104,6 +1104,154 @@ class ConnectionControllerIntegrationTest : ControllerIT() {
             .andExpect(jsonPath("$.error", equalTo("Bad Request")))
     }
 
+    @Test
+    fun `second chat status omits chat metadata and audio policy before chat materialization without side effects`() {
+        val setup = createScheduledSecondChatReadyToEnter()
+        val stateBefore = connectionRepository.findById(setup.connectionId).orElseThrow().state
+        val participationsBefore = participationSnapshot(setup.connectionId)
+
+        repeat(2) {
+            mockMvc.perform(
+                get("/api/connections/${setup.connectionId}/second-chat/status")
+                    .with(authenticatedAs(setup.userAId))
+            )
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.connectionId", equalTo(setup.connectionId.toString())))
+                .andExpect(jsonPath("$.chatId", nullValue()))
+                .andExpect(jsonPath("$.chatStatus", nullValue()))
+                .andExpect(jsonPath("$.audioPolicy", nullValue()))
+                .andExpect(jsonPath("$.chatMetadata").doesNotExist())
+        }
+
+        assertEquals(null, chatRepository.findByConnectionIdAndChatType(setup.connectionId, ChatType.SECOND_CHAT))
+        assertEquals(participationsBefore, participationSnapshot(setup.connectionId))
+        assertEquals(stateBefore, connectionRepository.findById(setup.connectionId).orElseThrow().state)
+    }
+
+    @Test
+    fun `second chat status exposes chat metadata matching active chat resource over http`() {
+        val setup = createActiveSecondChat()
+        val chatBefore = chatRepository.findById(setup.secondChatId).orElseThrow()
+
+        val status = getJson("/api/connections/${setup.connectionId}/second-chat/status", setup.userAId)
+        val chat = getJson("/api/chats/${setup.secondChatId}", setup.userAId)
+        val metadata = status["chatMetadata"]
+
+        assertEquals(setup.secondChatId.toString(), status["chatId"].asString())
+        assertEquals(setup.secondChatId.toString(), metadata["id"].asString())
+        assertEquals(setup.matchId.toString(), metadata["matchId"].asString())
+        assertEquals(setup.connectionId.toString(), metadata["connectionId"].asString())
+        assertEquals("SECOND_CHAT", metadata["chatType"].asString())
+        assertEquals("ACTIVE", metadata["status"].asString())
+        assertTrue(metadata["endedAt"].isNull)
+        assertTrue(metadata["readOnlyUntil"].isNull)
+        assertChatMetadataMatchesChatResource(metadata, chat)
+        assertEquals(chat["audioPolicy"], status["audioPolicy"])
+        assertFalse(status["audioPolicy"].isNull)
+
+        val chatAfter = chatRepository.findById(setup.secondChatId).orElseThrow()
+        assertEquals(chatBefore.status, chatAfter.status)
+        assertEquals(chatBefore.timeoutAt, chatAfter.timeoutAt)
+        assertEquals(chatBefore.endedAt, chatAfter.endedAt)
+        assertEquals(chatBefore.readOnlyUntil, chatAfter.readOnlyUntil)
+        assertEquals(
+            ConnectionState.SECOND_CHAT,
+            connectionRepository.findById(setup.connectionId).orElseThrow().state
+        )
+    }
+
+    @Test
+    fun `second chat status exposes retained terminal chat metadata over http`() {
+        val setup = createReadOnlySecondChat()
+        val entity = chatRepository.findById(setup.secondChatId).orElseThrow()
+
+        val status = getJson("/api/connections/${setup.connectionId}/second-chat/status", setup.userBId)
+        val chat = getJson("/api/chats/${setup.secondChatId}", setup.userBId)
+        val metadata = status["chatMetadata"]
+
+        assertEquals(setup.secondChatId.toString(), metadata["id"].asString())
+        assertEquals(entity.status.name, metadata["status"].asString())
+        assertEquals(entity.status.name, status["chatStatus"].asString())
+        assertFalse(metadata["endedAt"].isNull)
+        assertFalse(metadata["readOnlyUntil"].isNull)
+        assertChatMetadataMatchesChatResource(metadata, chat)
+        assertEquals(chat["audioPolicy"], status["audioPolicy"])
+    }
+
+    @Test
+    fun `second chat status rejects non participant without exposing chat metadata`() {
+        val setup = createActiveSecondChat()
+        val stranger = userService.createUser("status-stranger-${java.util.UUID.randomUUID()}@example.com")
+
+        mockMvc.perform(
+            get("/api/connections/${setup.connectionId}/second-chat/status")
+                .with(authenticatedAs(stranger.id))
+        )
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.error", equalTo("Forbidden")))
+            .andExpect(jsonPath("$.chatMetadata").doesNotExist())
+    }
+
+    @Test
+    fun `second chat mutation responses keep shape without chat metadata`() {
+        val setup = createScheduledSecondChatReadyToEnter()
+        negotiationRepository.updateConfirmedDateTimeByConnectionId(
+            connectionId = setup.connectionId,
+            confirmedDateTime = OffsetDateTime.now().minusMinutes(10)
+        )
+
+        mockMvc.perform(
+            post("/api/connections/${setup.connectionId}/second-chat/join")
+                .with(authenticatedAs(setup.userAId))
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.chatId").exists())
+            .andExpect(jsonPath("$.audioPolicy").exists())
+            .andExpect(jsonPath("$.chatMetadata").doesNotExist())
+
+        mockMvc.perform(
+            post("/api/connections/${setup.connectionId}/second-chat/no-show-claims")
+                .with(authenticatedAs(setup.userAId))
+        )
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.chatId").exists())
+            .andExpect(jsonPath("$.audioPolicy").exists())
+            .andExpect(jsonPath("$.chatMetadata").doesNotExist())
+
+        mockMvc.perform(
+            post("/api/connections/${setup.connectionId}/second-chat/join")
+                .with(authenticatedAs(setup.userBId))
+        )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.chatMetadata").doesNotExist())
+    }
+
+    private fun participationSnapshot(connectionId: java.util.UUID) =
+        secondChatParticipationRepository.findByConnectionId(connectionId)
+            .associate { it.userId to (it.attendanceStatus to it.joinedAt) }
+
+    private fun getJson(path: String, userId: java.util.UUID) =
+        objectMapper.readTree(
+            mockMvc.perform(get(path).with(authenticatedAs(userId)))
+                .andExpect(status().isOk)
+                .andReturn()
+                .response
+                .contentAsString
+        )
+
+    private fun assertChatMetadataMatchesChatResource(
+        metadata: tools.jackson.databind.JsonNode,
+        chat: tools.jackson.databind.JsonNode
+    ) {
+        listOf(
+            "id", "matchId", "connectionId", "chatType", "status",
+            "timeoutAt", "expiresAt", "endedAt", "readOnlyUntil"
+        ).forEach { field ->
+            assertTrue(metadata.has(field), "chatMetadata.$field missing")
+            assertEquals(chat[field], metadata[field], "chatMetadata.$field differs from GET /api/chats")
+        }
+    }
+
     private fun createReadOnlySecondChat() =
         createActiveSecondChat()
             .also {
