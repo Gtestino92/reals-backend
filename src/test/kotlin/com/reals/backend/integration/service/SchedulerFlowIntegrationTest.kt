@@ -1204,7 +1204,10 @@ class SchedulerFlowIntegrationTest : BaseIT() {
     }
 
     @Test
-    fun `mutual completion decision times out expired request when inactivity is already due`() {
+    fun `mutual completion decision cancels request that was still live at the earlier inactivity deadline`() {
+        // Automatic inactivity is due at latest + 10m (start + 11:00); the request expires at
+        // start + 11:30. The decision arrives after both, but the request was still live when the
+        // winning terminal deadline was reached, so it is settled as CANCELLED, not TIMED_OUT.
         val setup = createActiveSecondChat()
         val chat = chatRepository.findById(setup.secondChatId).orElseThrow()
         val conversationStartedAt = chat.conversationStartedAt!!
@@ -1226,9 +1229,10 @@ class SchedulerFlowIntegrationTest : BaseIT() {
                 now = request.request.expiresAt.plusNanos(1)
             )
 
+        assertTrue(latest.sentAt.plusMinutes(10).isBefore(request.request.expiresAt))
         assertTrue(result is SecondChatConversationLifecycleService.CompletionDecisionResult.Rejected)
         assertEquals(
-            SecondChatResolutionRequestStatus.TIMED_OUT,
+            SecondChatResolutionRequestStatus.CANCELLED,
             secondChatResolutionRequestRepository.findById(request.request.id).orElseThrow().status
         )
         assertEquals(ChatEndReason.SECOND_CHAT_PARTNER_INACTIVITY, chatRepository.findById(setup.secondChatId).orElseThrow().endedReason)

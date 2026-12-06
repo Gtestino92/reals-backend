@@ -40,6 +40,7 @@ class ChatExitService(
     private val chatMessageRepository: ChatMessageRepository,
     private val chatExitRequestRepository: ChatExitRequestRepository,
     private val firstChatDecisionPolicyService: FirstChatDecisionPolicyService,
+    private val chatLifecycleService: ChatLifecycleService,
     private val matchService: MatchService,
     private val safetyReportService: SafetyReportService,
     private val userBlockService: UserBlockService,
@@ -88,7 +89,7 @@ class ChatExitService(
         details: String? = null
     ): ChatExitRequestCreationResult {
         val chat = findChatForUpdateOrThrow(chatId)
-        validateActiveChatWindow(chat)
+        validateOrdinaryExitWindow(chat)
         validateExitActionAllowed(chat, requesterUserId)
         rejectOrdinarySecondChatCancellation(chat)
         firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, requesterUserId)
@@ -142,7 +143,7 @@ class ChatExitService(
         responderUserId: UUID
     ): ChatExitOutcome {
         val chat = findChatForUpdateOrThrow(chatId)
-        validateActiveChatWindow(chat)
+        validateOrdinaryExitWindow(chat)
         validateExitActionAllowed(chat, responderUserId)
         rejectOrdinarySecondChatCancellation(chat)
         firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, responderUserId)
@@ -181,7 +182,7 @@ class ChatExitService(
         responderUserId: UUID
     ): ChatExitOutcome {
         val chat = findChatForUpdateOrThrow(chatId)
-        validateActiveChatWindow(chat)
+        validateOrdinaryExitWindow(chat)
         validateExitActionAllowed(chat, responderUserId)
         rejectOrdinarySecondChatCancellation(chat)
         firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, responderUserId)
@@ -219,7 +220,7 @@ class ChatExitService(
         userId: UUID
     ): ChatExitOutcome {
         val chat = findChatForUpdateOrThrow(chatId)
-        validateActiveChatWindow(chat)
+        validateOrdinaryExitWindow(chat)
         validateExitActionAllowed(chat, userId)
         rejectOrdinarySecondChatCancellation(chat)
         firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, userId)
@@ -292,7 +293,7 @@ class ChatExitService(
         reason: ChatExitReason? = ChatExitReason.NO_LONGER_INTERESTED,
         details: String? = null
     ): ChatExitOutcome {
-        validateActiveChatWindow(chat)
+        validateOrdinaryExitWindow(chat)
         validateExitActionAllowed(chat, userId)
         rejectOrdinarySecondChatCancellation(chat)
         firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, userId)
@@ -340,6 +341,8 @@ class ChatExitService(
         blockUser: Boolean = false
     ): ChatExitOutcome {
         val chat = findChatForUpdateOrThrow(chatId)
+        // Safety access is intentionally not gated by First Chat inactivity: an unrelated
+        // expired ordinary-conversation window must not make reporting unavailable.
         validateActiveChatWindow(chat)
         validateExitActionAllowed(chat, reporterUserId)
         val reportedUserId = resolvePartnerUserId(chat, reporterUserId)
@@ -611,7 +614,10 @@ class ChatExitService(
         )
     }
 
-    private fun validateActiveChatWindow(chat: Chat) {
+    private fun validateActiveChatWindow(
+        chat: Chat,
+        now: OffsetDateTime = OffsetDateTime.now()
+    ) {
         if (chat.status == ChatStatus.EXPIRED || chat.status == ChatStatus.ABANDONED) {
             throw chatExpired()
         }
@@ -620,8 +626,25 @@ class ChatExitService(
             throw chatNotAvailable()
         }
 
-        if (!OffsetDateTime.now().isBefore(chat.timeoutAt)) {
+        if (!now.isBefore(chat.timeoutAt)) {
             throw chatExpired()
+        }
+    }
+
+    /**
+     * Ordinary exit actions (mutual cancellation request, acceptance, rejection, client-triggered
+     * timeout and unilateral cancellation) are conversation mutations and must not override an
+     * already-due canonical lifecycle outcome. Besides status and absolute timeout, a First Chat is
+     * checked against the canonical earliest-due outcome, including inactivity (disabled only in
+     * decision-only mode; a pending mutual cancellation does not pause it), at the clock read after
+     * the Chat lock. The check is side-effect free (`CHAT_EXPIRED` / `CHAT_ABANDONED`); the
+     * scheduler or the next message write persists the outcome. Safety cancellation does not use it.
+     */
+    private fun validateOrdinaryExitWindow(chat: Chat) {
+        val now = OffsetDateTime.now()
+        validateActiveChatWindow(chat, now)
+        if (chat.chatType == ChatType.FIRST_CHAT) {
+            chatLifecycleService.validateActiveChatWindowSideEffectFree(chat, now)
         }
     }
 

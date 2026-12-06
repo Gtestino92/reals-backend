@@ -153,6 +153,8 @@ class ConnectionController(
                 connectionId = connectionId,
                 requesterUserId = userId
             )
+        // Mapped after the transaction committed an independently due settlement.
+        result.rejection?.let { throw DomainConflictException(code = it.code, message = it.message) }
         return ResponseEntity
             .status(if (result.created) HttpStatus.CREATED else HttpStatus.OK)
             .body(secondChatAttendanceResponse(secondChatLifecycleService.getSecondChatStatus(connectionId, userId), userId))
@@ -196,6 +198,7 @@ class ConnectionController(
                 connectionId = connectionId,
                 requesterUserId = userId
             )
+        result.rejection?.let { throw DomainConflictException(code = it.code, message = it.message) }
         return ResponseEntity
             .status(if (result.created) HttpStatus.CREATED else HttpStatus.OK)
             .body(secondChatAttendanceResponse(secondChatLifecycleService.getSecondChatStatus(connectionId, userId), userId))

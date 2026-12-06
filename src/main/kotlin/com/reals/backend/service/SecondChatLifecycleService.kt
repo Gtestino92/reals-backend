@@ -410,8 +410,7 @@ class SecondChatLifecycleService(
         lifecycleTransitionMetrics.recordDeadlineTransition(
             transition = LifecycleDeadlineTransition.SECOND_CHAT_HARD_CUTOFF_NO_SHOW,
             trigger = trigger,
-            deadline = context.confirmedDateTime.plusMinutes(entryWindowMinutes),
-            decidedAt = now
+            deadline = context.confirmedDateTime.plusMinutes(entryWindowMinutes)
         )
 
         return true
@@ -674,8 +673,7 @@ class SecondChatLifecycleService(
         lifecycleTransitionMetrics.recordDeadlineTransition(
             transition = LifecycleDeadlineTransition.SECOND_CHAT_NO_SHOW_CLAIM,
             trigger = trigger,
-            deadline = request.expiresAt,
-            decidedAt = now
+            deadline = request.expiresAt
         )
 
         return true

@@ -1,8 +1,6 @@
 package com.reals.backend.scheduler
 
 import com.reals.backend.config.s3.MediaCleanupProperties
-import com.reals.backend.domain.ChatEndReason
-import com.reals.backend.domain.ChatStatus
 import com.reals.backend.domain.Connection
 import com.reals.backend.domain.ConnectionState
 import com.reals.backend.domain.MediaCleanupTaskStatus
@@ -53,18 +51,16 @@ class LifecycleJobSummaryTest {
         Mockito.`when`(chatLifecycleService.findTimedOutChatIds(anyOffsetDateTime(), eqValue(3)))
             .thenReturn(listOf(first, second, backlog))
         Mockito.`when`(
-            chatLifecycleService.endChat(
+            chatLifecycleService.processFirstChatDeadline(
                 eqValue(first),
-                eqValue(ChatStatus.EXPIRED),
-                eqValue(ChatEndReason.ABSOLUTE_TIMEOUT),
+                anyOffsetDateTime(),
                 eqValue(LifecycleTransitionTrigger.SCHEDULER)
             )
         ).thenReturn(true)
         Mockito.`when`(
-            chatLifecycleService.endChat(
+            chatLifecycleService.processFirstChatDeadline(
                 eqValue(second),
-                eqValue(ChatStatus.EXPIRED),
-                eqValue(ChatEndReason.ABSOLUTE_TIMEOUT),
+                anyOffsetDateTime(),
                 eqValue(LifecycleTransitionTrigger.SCHEDULER)
             )
         ).thenReturn(false)
@@ -75,10 +71,9 @@ class LifecycleJobSummaryTest {
         assertEquals(1, summary.succeeded)
         assertEquals(1, summary.skipped)
         assertEquals(0, summary.failed)
-        Mockito.verify(chatLifecycleService, Mockito.never()).endChat(
+        Mockito.verify(chatLifecycleService, Mockito.never()).processFirstChatDeadline(
             eqValue(backlog),
-            eqValue(ChatStatus.EXPIRED),
-            eqValue(ChatEndReason.ABSOLUTE_TIMEOUT),
+            anyOffsetDateTime(),
             eqValue(LifecycleTransitionTrigger.SCHEDULER)
         )
     }

@@ -59,27 +59,27 @@ class ChatLifecycleService(
             .plusMinutes(firstChatInactivityThresholdMinutes)
     }
 
-    fun endChat(
-        chatId: UUID,
-        finalStatus: ChatStatus,
-        endedReason: ChatEndReason
-    ): Boolean =
-        endChat(
-            chatId = chatId,
-            finalStatus = finalStatus,
-            endedReason = endedReason,
-            trigger = LifecycleTransitionTrigger.REQUEST
-        )
+    /** Result of the locked First Chat write-admission check used by text and audio messages. */
+    sealed interface WriteWindowResult {
+        data object Open : WriteWindowResult
+
+        /** A due terminal outcome was applied in the current transaction; reject after commit. */
+        data class RejectedAfterResolution(
+            val code: DomainErrorCode,
+            val message: String
+        ) : WriteWindowResult
+    }
 
     /**
-     * Applies a first-chat automatic terminal outcome. [trigger] only labels the deadline-lag
-     * metric; request-triggered calls that roll back never publish it.
+     * Unconditional terminal transition without deadline revalidation. Lifecycle entry points do
+     * not use it: schedulers call [processFirstChatDeadline] and message writes call
+     * [resolveWriteWindow], which both revalidate the canonical due outcome under the Chat lock.
+     * It is kept for explicit tooling/fixture use and stays a no-op for a non-ACTIVE chat.
      */
     fun endChat(
         chatId: UUID,
         finalStatus: ChatStatus,
-        endedReason: ChatEndReason,
-        trigger: LifecycleTransitionTrigger
+        endedReason: ChatEndReason
     ): Boolean {
         require(finalStatus == ChatStatus.EXPIRED || finalStatus == ChatStatus.ABANDONED) {
             "endChat only accepts EXPIRED or ABANDONED, got $finalStatus"
@@ -103,9 +103,118 @@ class ChatLifecycleService(
             return false
         }
 
-        val deadline =
-            if (finalStatus == ChatStatus.EXPIRED) chat.timeoutAt else inactivityExpiresAt(chat)
-        val endedAt = OffsetDateTime.now()
+        applyTerminal(
+            chat = chat,
+            finalStatus = finalStatus,
+            endedReason = endedReason,
+            endedAt = OffsetDateTime.now(),
+            deadlineTransition = null
+        )
+        return true
+    }
+
+    /**
+     * Scheduler entry point for First Chat deadline candidates (absolute timeout and inactivity).
+     * The candidate query is advisory: the Chat row is locked, re-read and the canonical due
+     * outcome is recomputed from current state at [now]. A message committed after candidate
+     * selection extends the inactivity deadline, so the candidate is skipped without side effects.
+     * Either job applies the earliest due outcome, so job order cannot pick the terminal reason.
+     */
+    fun processFirstChatDeadline(
+        chatId: UUID,
+        now: OffsetDateTime = OffsetDateTime.now(),
+        trigger: LifecycleTransitionTrigger = LifecycleTransitionTrigger.SCHEDULER
+    ): Boolean {
+        val chat = chatRepository.findByIdForUpdate(chatId) ?: return false
+        val due = dueFirstChatOutcome(chat, now) ?: return false
+        applyDueOutcome(chat, due, now, trigger)
+        return true
+    }
+
+    /**
+     * Write admission for a new text or audio message on an already locked [chat]. A non-ACTIVE
+     * chat is rejected before any mutation. For an ACTIVE First Chat whose absolute timeout or
+     * inactivity deadline is due at [now], the canonical outcome is applied in the current
+     * transaction and a typed rejection is returned so the caller can commit and map it to an
+     * HTTP conflict afterwards. Second Chat deadlines are owned by
+     * [SecondChatConversationLifecycleService], so an ACTIVE Second Chat is [WriteWindowResult.Open] here.
+     */
+    fun resolveWriteWindow(
+        chat: Chat,
+        now: OffsetDateTime
+    ): WriteWindowResult {
+        requireActiveStatus(chat)
+        if (chat.chatType != ChatType.FIRST_CHAT) {
+            return WriteWindowResult.Open
+        }
+        val due = dueFirstChatOutcome(chat, now) ?: return WriteWindowResult.Open
+        applyDueOutcome(chat, due, now, LifecycleTransitionTrigger.REQUEST)
+        val rejection = when (due.type) {
+            FirstChatDueOutcomeType.ABSOLUTE_TIMEOUT -> chatExpired()
+            FirstChatDueOutcomeType.INACTIVITY -> chatAbandoned()
+        }
+        return WriteWindowResult.RejectedAfterResolution(code = rejection.code, message = rejection.message ?: rejection.code.name)
+    }
+
+    /**
+     * Canonical First Chat terminal precedence for an ACTIVE chat at [now]. Each deadline is due
+     * when `now >= deadline`: absolute timeout (`timeoutAt`) and inactivity
+     * (`coalesce(lastMessageAt, startedAt) + threshold`, not applicable while decision-only).
+     * The earliest due deadline wins; at equal instants the absolute timeout wins, matching the
+     * long-standing request-path order.
+     */
+    private fun dueFirstChatOutcome(
+        chat: Chat,
+        now: OffsetDateTime
+    ): FirstChatDueOutcome? {
+        if (chat.status != ChatStatus.ACTIVE || chat.chatType != ChatType.FIRST_CHAT) {
+            return null
+        }
+        val timeout = chat.timeoutAt.takeUnless { it.isAfter(now) }
+        val inactivity = inactivityExpiresAt(chat)?.takeUnless { it.isAfter(now) }
+        return when {
+            timeout != null && (inactivity == null || !inactivity.isBefore(timeout)) ->
+                FirstChatDueOutcome(FirstChatDueOutcomeType.ABSOLUTE_TIMEOUT, timeout)
+            inactivity != null ->
+                FirstChatDueOutcome(FirstChatDueOutcomeType.INACTIVITY, inactivity)
+            else -> null
+        }
+    }
+
+    private fun applyDueOutcome(
+        chat: Chat,
+        due: FirstChatDueOutcome,
+        now: OffsetDateTime,
+        trigger: LifecycleTransitionTrigger
+    ) {
+        when (due.type) {
+            FirstChatDueOutcomeType.ABSOLUTE_TIMEOUT -> applyTerminal(
+                chat = chat,
+                finalStatus = ChatStatus.EXPIRED,
+                endedReason = ChatEndReason.ABSOLUTE_TIMEOUT,
+                endedAt = now,
+                deadlineTransition = LifecycleDeadlineTransition.FIRST_CHAT_ABSOLUTE_TIMEOUT to due.deadline,
+                trigger = trigger
+            )
+            FirstChatDueOutcomeType.INACTIVITY -> applyTerminal(
+                chat = chat,
+                finalStatus = ChatStatus.ABANDONED,
+                endedReason = ChatEndReason.INACTIVITY_TIMEOUT,
+                endedAt = now,
+                deadlineTransition = LifecycleDeadlineTransition.FIRST_CHAT_INACTIVITY to due.deadline,
+                trigger = trigger
+            )
+        }
+    }
+
+    private fun applyTerminal(
+        chat: Chat,
+        finalStatus: ChatStatus,
+        endedReason: ChatEndReason,
+        endedAt: OffsetDateTime,
+        deadlineTransition: Pair<LifecycleDeadlineTransition, OffsetDateTime>?,
+        trigger: LifecycleTransitionTrigger = LifecycleTransitionTrigger.REQUEST
+    ) {
         chat.status = finalStatus
         chat.endedAt = endedAt
         chat.endedReason = endedReason
@@ -114,17 +223,11 @@ class ChatLifecycleService(
 
         when (chat.chatType) {
             ChatType.FIRST_CHAT -> {
-                deadline?.let {
+                deadlineTransition?.let { (transition, deadline) ->
                     lifecycleTransitionMetrics.recordDeadlineTransition(
-                        transition =
-                            if (finalStatus == ChatStatus.EXPIRED) {
-                                LifecycleDeadlineTransition.FIRST_CHAT_ABSOLUTE_TIMEOUT
-                            } else {
-                                LifecycleDeadlineTransition.FIRST_CHAT_INACTIVITY
-                            },
+                        transition = transition,
                         trigger = trigger,
-                        deadline = it,
-                        decidedAt = endedAt
+                        deadline = deadline
                     )
                 }
                 recordFirstChatExpirationReliability(chat)
@@ -138,8 +241,6 @@ class ChatLifecycleService(
                 }
             }
         }
-
-        return true
     }
 
     fun findInactiveChats(inactivityMinutes: Long): List<Chat> {
@@ -436,49 +537,35 @@ class ChatLifecycleService(
         }
     }
 
-    fun validateActiveChatWindow(chat: Chat) {
-        if (chat.status == ChatStatus.ABANDONED) {
-            throw chatAbandoned()
-        }
-
-        if (chat.status == ChatStatus.EXPIRED) {
-            throw chatExpired()
-        }
-
-        if (chat.status != ChatStatus.ACTIVE) {
-            throw chatNotAvailable()
-        }
-
-        val now = OffsetDateTime.now()
-
-        if (!now.isBefore(chat.timeoutAt)) {
-            if (chat.chatType == ChatType.FIRST_CHAT) {
-                endChat(
-                    chatId = chat.id,
-                    finalStatus = ChatStatus.EXPIRED,
-                    endedReason = ChatEndReason.ABSOLUTE_TIMEOUT
-                )
-            }
-            throw chatExpired()
-        }
-
-        if (
-            chat.chatType == ChatType.FIRST_CHAT &&
-            inactivityExpiresAt(chat)?.isAfter(now) == false
-        ) {
-            endChat(
-                chatId = chat.id,
-                finalStatus = ChatStatus.ABANDONED,
-                endedReason = ChatEndReason.INACTIVITY_TIMEOUT
-            )
-            throw chatAbandoned()
-        }
-    }
+    /**
+     * Side-effect-free active-window validation at the current backend time. It never applies a
+     * lifecycle transition: a due First Chat outcome is reported with the conflict its canonical
+     * outcome would produce and is persisted by the scheduler (or by a later message write).
+     */
+    fun validateActiveChatWindow(chat: Chat) =
+        validateActiveChatWindowSideEffectFree(chat, OffsetDateTime.now())
 
     fun validateActiveChatWindowSideEffectFree(
         chat: Chat,
         now: OffsetDateTime
     ) {
+        requireActiveStatus(chat)
+
+        if (chat.chatType != ChatType.FIRST_CHAT) {
+            if (!now.isBefore(chat.timeoutAt)) {
+                throw chatExpired()
+            }
+            return
+        }
+
+        when (dueFirstChatOutcome(chat, now)?.type) {
+            FirstChatDueOutcomeType.ABSOLUTE_TIMEOUT -> throw chatExpired()
+            FirstChatDueOutcomeType.INACTIVITY -> throw chatAbandoned()
+            null -> Unit
+        }
+    }
+
+    private fun requireActiveStatus(chat: Chat) {
         if (chat.status == ChatStatus.ABANDONED) {
             throw chatAbandoned()
         }
@@ -489,17 +576,6 @@ class ChatLifecycleService(
 
         if (chat.status != ChatStatus.ACTIVE) {
             throw chatNotAvailable()
-        }
-
-        if (!now.isBefore(chat.timeoutAt)) {
-            throw chatExpired()
-        }
-
-        if (
-            chat.chatType == ChatType.FIRST_CHAT &&
-            inactivityExpiresAt(chat)?.isAfter(now) == false
-        ) {
-            throw chatAbandoned()
         }
     }
 
@@ -596,4 +672,14 @@ class ChatLifecycleService(
             )
         }
     }
+
+    private enum class FirstChatDueOutcomeType {
+        ABSOLUTE_TIMEOUT,
+        INACTIVITY
+    }
+
+    private data class FirstChatDueOutcome(
+        val type: FirstChatDueOutcomeType,
+        val deadline: OffsetDateTime
+    )
 }
