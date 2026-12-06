@@ -3,6 +3,7 @@ package com.reals.backend.scheduler
 import com.reals.backend.domain.ChatEndReason
 import com.reals.backend.domain.ChatStatus
 import com.reals.backend.service.ChatLifecycleService
+import com.reals.backend.service.LifecycleTransitionTrigger
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -13,7 +14,7 @@ import java.time.OffsetDateTime
 /* Expires active first-chat sessions that have exceeded their absolute timeoutAt deadline.
     Second-chat timeout/read-only cleanup is owned by SecondChatLifecycleJob.
     The client uses timeoutAt to display a countdown - this job marks first chats EXPIRED in the DB.
-    Runs every minute - fast response needed so users don't wait on a dead session.
+    Dev/prod run every 15 seconds - fast response needed so users don't wait on a dead session.
  */
 @Component
 class ChatTimeoutJob(
@@ -26,7 +27,11 @@ class ChatTimeoutJob(
     private val log = LoggerFactory.getLogger(javaClass)
 
     @Scheduled(fixedDelayString = "\${scheduler.chat-timeout-job.fixed-delay}")
-    @SchedulerLock(name = "ChatTimeoutJob", lockAtLeastFor = "PT30s", lockAtMostFor = "PT5M")
+    @SchedulerLock(
+        name = "ChatTimeoutJob",
+        lockAtLeastFor = "\${scheduler.chat-timeout-job.lock-at-least-for:PT30S}",
+        lockAtMostFor = "PT5M"
+    )
     fun run() {
         processTimedOutChats()
     }
@@ -56,7 +61,8 @@ class ChatTimeoutJob(
                 val changed = chatLifecycleService.endChat(
                     chatId = chatId,
                     finalStatus = ChatStatus.EXPIRED,
-                    endedReason = ChatEndReason.ABSOLUTE_TIMEOUT
+                    endedReason = ChatEndReason.ABSOLUTE_TIMEOUT,
+                    trigger = LifecycleTransitionTrigger.SCHEDULER
                 )
                 if (changed) {
                     succeeded += 1

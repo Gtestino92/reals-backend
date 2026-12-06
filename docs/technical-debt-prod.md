@@ -112,8 +112,8 @@ read as an architecture document or changelog.
 - Select and configure the production metrics/logging backend. The application
   currently exposes request IDs, secured Actuator metrics, selected standard
   HTTP/JVM/process/Hikari meters and custom Micrometer meters for reads, App
-  Check, rate limiting, scheduler runs/backlog, media cleanup, affinity
-  diagnostics and push delivery outcomes, but it does not configure Prometheus,
+  Check, rate limiting, scheduler runs/backlog, lifecycle deadline lag, media
+  cleanup, affinity diagnostics and push delivery outcomes, but it does not configure Prometheus,
   Grafana, OTLP export, distributed tracing or alert routing.
 - Add alerts for job failures, matchmaking backlog, stale active locks, failed
   media cleanup, failed notification delivery, DB connection saturation,
@@ -218,9 +218,10 @@ read as an architecture document or changelog.
 - Add additional cursor pagination where payloads can grow beyond current
   bounded contracts. Chat messages already use cursor pagination by
   `sentAt ASC, id ASC` with `limit + 1` and `hasMore`.
-- Add database diagnostics for stale locks, expired lifecycle rows, cleanup
-  failures and queue backlog if operational incidents or dashboard needs justify
-  them.
+- Add database diagnostics for cleanup failures and queue backlog if
+  operational incidents or dashboard needs justify them. Manual read-only
+  queries for stale connection locks and due-but-unprocessed second-chat
+  deadlines live in `docs/lifecycle-diagnostics.sql`.
 
 ### Notification exactness
 

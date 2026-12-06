@@ -29,6 +29,7 @@ class ChatService(
     private val chatAccessService: ChatAccessService,
     private val chatLifecycleService: ChatLifecycleService,
     private val chatMessageService: ChatMessageService,
+    private val secondChatConversationLifecycleService: SecondChatConversationLifecycleService,
     private val firstChatResolutionService: FirstChatResolutionService,
     private val matchService: MatchService,
     private val connectionService: ConnectionService,
@@ -369,7 +370,7 @@ class ChatService(
         chatLifecycleService.findInactiveChatIds(threshold = threshold, limit = limit)
 
     fun expireSecondChatToReadOnly(chatId: UUID): Boolean =
-        chatLifecycleService.expireSecondChatToReadOnly(chatId)
+        secondChatConversationLifecycleService.processAbsoluteTimeout(chatId)
 
     fun closeExpiredReadOnlySecondChat(chatId: UUID): Boolean =
         chatLifecycleService.closeExpiredReadOnlySecondChat(chatId)

@@ -18,6 +18,7 @@ import com.reals.backend.repository.PushNotificationDeliveryRepository
 import com.reals.backend.repository.ScheduleNegotiationRepository
 import com.reals.backend.repository.VisualReviewRepository
 import com.reals.backend.service.ChatLifecycleService
+import com.reals.backend.service.LifecycleTransitionTrigger
 import com.reals.backend.service.MicrometerMediaCleanupMetrics
 import com.reals.backend.service.MediaCleanupProcessResult
 import com.reals.backend.service.MediaCleanupProcessor
@@ -55,14 +56,16 @@ class LifecycleJobSummaryTest {
             chatLifecycleService.endChat(
                 eqValue(first),
                 eqValue(ChatStatus.EXPIRED),
-                eqValue(ChatEndReason.ABSOLUTE_TIMEOUT)
+                eqValue(ChatEndReason.ABSOLUTE_TIMEOUT),
+                eqValue(LifecycleTransitionTrigger.SCHEDULER)
             )
         ).thenReturn(true)
         Mockito.`when`(
             chatLifecycleService.endChat(
                 eqValue(second),
                 eqValue(ChatStatus.EXPIRED),
-                eqValue(ChatEndReason.ABSOLUTE_TIMEOUT)
+                eqValue(ChatEndReason.ABSOLUTE_TIMEOUT),
+                eqValue(LifecycleTransitionTrigger.SCHEDULER)
             )
         ).thenReturn(false)
 
@@ -75,7 +78,8 @@ class LifecycleJobSummaryTest {
         Mockito.verify(chatLifecycleService, Mockito.never()).endChat(
             eqValue(backlog),
             eqValue(ChatStatus.EXPIRED),
-            eqValue(ChatEndReason.ABSOLUTE_TIMEOUT)
+            eqValue(ChatEndReason.ABSOLUTE_TIMEOUT),
+            eqValue(LifecycleTransitionTrigger.SCHEDULER)
         )
     }
 

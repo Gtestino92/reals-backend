@@ -43,6 +43,7 @@ class SecondChatConversationLifecycleService(
     private val userReliabilityScoreService: UserReliabilityScoreService,
     private val auditEventService: AuditEventService,
     private val homeStateInvalidationService: HomeStateInvalidationService,
+    private val lifecycleTransitionMetrics: LifecycleTransitionMetrics,
 
     @param:Value("\${chat.second-chat.read-only-retention-minutes:1440}")
     private val readOnlyRetentionMinutes: Long,
@@ -129,7 +130,7 @@ class SecondChatConversationLifecycleService(
         val context = lockedActiveConversationContext(connectionId, requesterUserId)
         val chat = context.chat
         resolveDueNonTerminalCompletionRequest(chat, now)
-        resolveDueInitialSilenceOrInactivity(chat, now)?.let {
+        if (resolveDueTerminalOutcome(chat, now, LifecycleTransitionTrigger.REQUEST)) {
             return RequestResult(
                 request = null,
                 status = buildStatus(context.connection, chat, requesterUserId, now),
@@ -186,7 +187,7 @@ class SecondChatConversationLifecycleService(
     ): CompletionDecisionResult {
         val context = lockedActiveConversationContext(connectionId, responderUserId)
         val chat = context.chat
-        resolveDueInitialSilenceOrInactivity(chat, now)?.let {
+        if (resolveDueTerminalOutcome(chat, now, LifecycleTransitionTrigger.REQUEST)) {
             return CompletionDecisionResult.Rejected(
                 code = DomainErrorCode.SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED,
                 message = "Second chat for connection $connectionId is already resolved",
@@ -214,9 +215,7 @@ class SecondChatConversationLifecycleService(
         }
 
         if (!request.expiresAt.isAfter(now)) {
-            request.status = SecondChatResolutionRequestStatus.TIMED_OUT
-            request.resolvedAt = now
-            resolutionRequestRepository.save(request)
+            timeOutCompletionRequest(request, now, LifecycleTransitionTrigger.REQUEST)
             bumpBoth(context.connection, "second_chat_completion_request_timed_out")
             return CompletionDecisionResult.Rejected(
                 code = DomainErrorCode.SECOND_CHAT_COMPLETION_REQUEST_NOT_ACTIONABLE,
@@ -271,7 +270,7 @@ class SecondChatConversationLifecycleService(
         val context = lockedActiveConversationContext(connectionId, requesterUserId)
         val chat = context.chat
         resolveDueNonTerminalCompletionRequest(chat, now)
-        resolveDueInitialSilenceOrInactivity(chat, now)?.let {
+        if (resolveDueTerminalOutcome(chat, now, LifecycleTransitionTrigger.REQUEST)) {
             return RequestResult(
                 request = null,
                 status = buildStatus(context.connection, chat, requesterUserId, now),
@@ -336,39 +335,42 @@ class SecondChatConversationLifecycleService(
             return SecondChatMessageResult.Continue(chat)
         }
         val connectionId = chat.connectionId ?: return rejectedConversationResolved(chat.id)
-        val connection = connectionRepository.findById(connectionId).orElse(null)
+        connectionRepository.findById(connectionId).orElse(null)
             ?: return rejectedConversationResolved(chat.id)
         val pending = findPendingRequestForUpdate(connectionId)
 
-        if (pending?.type == SecondChatResolutionRequestType.PARTNER_NO_SHOW) {
-            if (!pending.expiresAt.isAfter(now)) {
-                return SecondChatMessageResult.RejectedAfterResolution(
-                    code = DomainErrorCode.SECOND_CHAT_ALREADY_RESOLVED,
-                    message = "Second chat for connection $connectionId is already resolved by no-show"
-                )
-            }
+        // An expired no-show claim is resolved by the attendance processor, which owns the
+        // Connection-first lock order; the Chat-locked message path only refuses the message.
+        if (
+            pending?.type == SecondChatResolutionRequestType.PARTNER_NO_SHOW &&
+            !pending.expiresAt.isAfter(now)
+        ) {
+            return SecondChatMessageResult.RejectedAfterResolution(
+                code = DomainErrorCode.SECOND_CHAT_ALREADY_RESOLVED,
+                message = "Second chat for connection $connectionId is already resolved by no-show"
+            )
         }
 
-        if (pending?.type == SecondChatResolutionRequestType.PARTNER_INACTIVITY) {
-            if (!pending.expiresAt.isAfter(now)) {
-                resolvePartnerInactivityClaimLocked(connection, chat, pending, now)
-                return rejectedConversationResolved(chat.id)
-            }
-            cancelRequest(pending, now)
-        }
-
-        if (pending?.type == SecondChatResolutionRequestType.MUTUAL_COMPLETION) {
-            if (!pending.expiresAt.isAfter(now)) {
-                pending.status = SecondChatResolutionRequestStatus.TIMED_OUT
-            } else {
-                pending.status = SecondChatResolutionRequestStatus.CANCELLED
-            }
-            pending.resolvedAt = now
-            resolutionRequestRepository.save(pending)
-        }
-
-        resolveDueInitialSilenceOrInactivity(chat, now)?.let {
+        // Earlier-due terminal outcomes (expired inactivity claim, initial silence, automatic
+        // inactivity, absolute timeout) win over the new message and commit before rejection.
+        if (resolveDueTerminalOutcome(chat, now, LifecycleTransitionTrigger.REQUEST)) {
             return rejectedConversationResolved(chat.id)
+        }
+
+        // The conversation is still writable: the new message cancels a live inactivity claim
+        // and settles a mutual-completion request (timed out at or after expiry, otherwise cancelled).
+        // `pending` is the locked managed row, so a cancellation applied by the resolver is visible here.
+        pending?.takeIf { it.status == SecondChatResolutionRequestStatus.PENDING }?.let { stillPending ->
+            when (stillPending.type) {
+                SecondChatResolutionRequestType.PARTNER_INACTIVITY -> cancelRequest(stillPending, now)
+                SecondChatResolutionRequestType.MUTUAL_COMPLETION ->
+                    if (!stillPending.expiresAt.isAfter(now)) {
+                        timeOutCompletionRequest(stillPending, now, LifecycleTransitionTrigger.REQUEST)
+                    } else {
+                        cancelRequest(stillPending, now)
+                    }
+                SecondChatResolutionRequestType.PARTNER_NO_SHOW -> Unit
+            }
         }
 
         return SecondChatMessageResult.Continue(chat)
@@ -416,8 +418,8 @@ class SecondChatConversationLifecycleService(
         )
 
     fun processExpiredMutualCompletionRequest(requestId: UUID, now: OffsetDateTime = OffsetDateTime.now()): Boolean {
-        val snapshot = resolutionRequestRepository.findById(requestId).orElse(null) ?: return false
-        val chat = snapshot.chatId?.let { chatRepository.findByIdForUpdate(it) } ?: return false
+        // Only the routing key is read before the Chat lock; the request row is first loaded locked.
+        val chat = resolutionRequestRepository.findChatIdById(requestId)?.let { chatRepository.findByIdForUpdate(it) } ?: return false
         val request = resolutionRequestRepository.findByIdForUpdate(requestId) ?: return false
         if (
             request.type != SecondChatResolutionRequestType.MUTUAL_COMPLETION ||
@@ -426,9 +428,7 @@ class SecondChatConversationLifecycleService(
         ) {
             return false
         }
-        request.status = SecondChatResolutionRequestStatus.TIMED_OUT
-        request.resolvedAt = now
-        resolutionRequestRepository.save(request)
+        timeOutCompletionRequest(request, now, LifecycleTransitionTrigger.SCHEDULER)
         chat.connectionId?.let { connectionId ->
             connectionRepository.findById(connectionId).orElse(null)?.let {
                 bumpBoth(it, "second_chat_completion_request_timed_out")
@@ -445,8 +445,7 @@ class SecondChatConversationLifecycleService(
         )
 
     fun processExpiredPartnerInactivityClaim(requestId: UUID, now: OffsetDateTime = OffsetDateTime.now()): Boolean {
-        val snapshot = resolutionRequestRepository.findById(requestId).orElse(null) ?: return false
-        val chat = snapshot.chatId?.let { chatRepository.findByIdForUpdate(it) } ?: return false
+        val chat = resolutionRequestRepository.findChatIdById(requestId)?.let { chatRepository.findByIdForUpdate(it) } ?: return false
         val request = resolutionRequestRepository.findByIdForUpdate(requestId) ?: return false
         val connection = chat.connectionId?.let { connectionRepository.findById(it).orElse(null) } ?: return false
         if (
@@ -456,7 +455,7 @@ class SecondChatConversationLifecycleService(
         ) {
             return false
         }
-        return resolvePartnerInactivityClaimLocked(connection, chat, request, now)
+        return resolvePartnerInactivityClaimLocked(connection, chat, request, now, LifecycleTransitionTrigger.SCHEDULER)
     }
 
     fun findInitialSilenceDueChatIds(now: OffsetDateTime, limit: Int): List<UUID> =
@@ -465,18 +464,21 @@ class SecondChatConversationLifecycleService(
             pageable = PageRequest.of(0, limit)
         )
 
+    /**
+     * Scheduler entry point for initial-silence candidates. The candidate is revalidated
+     * under the Chat lock and then resolved through the canonical earliest-due precedence,
+     * so an absolute timeout that was due first still wins as a neutral outcome.
+     */
     fun processInitialSilence(chatId: UUID, now: OffsetDateTime = OffsetDateTime.now()): Boolean {
         val chat = chatRepository.findByIdForUpdate(chatId) ?: return false
         if (chat.status != ChatStatus.ACTIVE || chat.chatType != ChatType.SECOND_CHAT || chat.lastMessageAt != null) {
             return false
         }
-        val conversationStartedAt = chat.conversationStartedAt ?: return false
-        if (conversationStartedAt.plusMinutes(initialSilenceAutomaticCloseAfterMinutes).isAfter(now)) {
+        val deadline = initialSilenceDeadline(chat) ?: return false
+        if (deadline.isAfter(now)) {
             return false
         }
-        val connection = chat.connectionId?.let { connectionRepository.findById(it).orElse(null) } ?: return false
-        finishInitialSilence(connection, chat, now)
-        return true
+        return resolveDueTerminalOutcome(chat, now, LifecycleTransitionTrigger.SCHEDULER)
     }
 
     fun findAutomaticInactivityDueChatIds(now: OffsetDateTime, limit: Int): List<UUID> =
@@ -485,6 +487,10 @@ class SecondChatConversationLifecycleService(
             pageable = PageRequest.of(0, limit)
         )
 
+    /**
+     * Scheduler entry point for automatic partner-inactivity candidates, revalidated under
+     * the Chat lock and resolved through the canonical earliest-due precedence.
+     */
     fun processAutomaticInactivity(chatId: UUID, now: OffsetDateTime = OffsetDateTime.now()): Boolean {
         val chat = chatRepository.findByIdForUpdate(chatId) ?: return false
         if (
@@ -495,17 +501,43 @@ class SecondChatConversationLifecycleService(
         ) {
             return false
         }
-        val responseClockStartedAt = responseClockStartedAt(chat) ?: return false
-        if (responseClockStartedAt.plusMinutes(inactivityAutomaticCloseAfterMinutes).isAfter(now)) {
+        val deadline = automaticInactivityDeadline(chat) ?: return false
+        if (deadline.isAfter(now)) {
             return false
         }
-        val connection = chat.connectionId?.let { connectionRepository.findById(it).orElse(null) } ?: return false
-        resolveDueCompletionBeforeTerminal(connection.id, now)
-        findPendingRequestForUpdate(connection.id)
-            ?.takeIf { it.type == SecondChatResolutionRequestType.PARTNER_INACTIVITY }
-            ?.let { return resolvePartnerInactivityClaimLocked(connection, chat, it, now) }
-        finishPartnerInactivity(connection, chat, connection.partnerUserId(chat.lastMessageSenderId!!), now)
-        return true
+        return resolveDueTerminalOutcome(chat, now, LifecycleTransitionTrigger.SCHEDULER)
+    }
+
+    fun findTimedOutActiveChatIds(now: OffsetDateTime, limit: Int): List<UUID> {
+        require(limit > 0) { "Timed-out active second-chat candidate limit must be positive" }
+        return chatRepository.findTimedOutActiveSecondChatIds(
+            now = now,
+            pageable = PageRequest.of(0, limit)
+        )
+    }
+
+    /**
+     * Applies the active second-chat absolute timeout (`now >= timeoutAt`). The Chat row is
+     * locked and revalidated first; an earlier-or-equal-due conversation outcome (expired
+     * inactivity claim, initial silence or automatic inactivity) keeps precedence so a delayed
+     * or backlogged scheduler cannot replace it with the neutral timeout. The timeout itself
+     * settles a pending mutual-completion request, records `CHAT_ENDED`, releases the
+     * Connection's engagement locks and invalidates both Home projections in this transaction.
+     */
+    fun processAbsoluteTimeout(
+        chatId: UUID,
+        now: OffsetDateTime = OffsetDateTime.now(),
+        trigger: LifecycleTransitionTrigger = LifecycleTransitionTrigger.SCHEDULER
+    ): Boolean {
+        val chat = chatRepository.findByIdForUpdate(chatId) ?: return false
+        if (
+            chat.status != ChatStatus.ACTIVE ||
+            chat.chatType != ChatType.SECOND_CHAT ||
+            chat.timeoutAt.isAfter(now)
+        ) {
+            return false
+        }
+        return resolveDueTerminalOutcome(chat, now, trigger)
     }
 
     @Transactional(readOnly = true)
@@ -530,10 +562,22 @@ class SecondChatConversationLifecycleService(
         val inactivityClaimableAt = responseClockStartedAt?.plusMinutes(inactivityClaimableAfterMinutes)
         val inactivityClosesAt = responseClockStartedAt?.plusMinutes(inactivityAutomaticCloseAfterMinutes)
         val myMustRespond = chat.lastMessageSenderId != null && chat.lastMessageSenderId != userId
-        val cooldownUntil = mutualCompletionCooldownUntil(connection.id, userId)
+        // A mutual-completion request at or after expiresAt is non-terminal: every mutation path
+        // times it out before validating, so it neither blocks other actions nor ends the chat.
+        // Its requester cooldown starts at expiresAt, identical before and after persistence.
+        val expiredCompletionRequest =
+            activeRequest?.takeIf {
+                it.type == SecondChatResolutionRequestType.MUTUAL_COMPLETION && !it.expiresAt.isAfter(now)
+            }
+        val blockingRequest = activeRequest?.takeIf { expiredCompletionRequest == null }
+        val cooldownUntil =
+            expiredCompletionRequest
+                ?.takeIf { it.requesterUserId == userId }
+                ?.let { it.expiresAt.plusSeconds(mutualCompletionRequesterCooldownSeconds) }
+                ?: mutualCompletionCooldownUntil(connection.id, userId)
         val terminal = chat.status != ChatStatus.ACTIVE || !chat.timeoutAt.isAfter(now)
         val conversationLifecycleDue = isInitialSilenceDue(chat, now) || isPartnerInactivityDue(chat, now)
-        val pendingExpired = activeRequest != null && !activeRequest.expiresAt.isAfter(now)
+        val pendingExpired = blockingRequest != null && !blockingRequest.expiresAt.isAfter(now)
         val bothMessaged = listOf(connection.userAId, connection.userBId).all {
             chatMessageRepository.existsByChatSessionIdAndSenderId(chat.id, it)
         }
@@ -548,7 +592,7 @@ class SecondChatConversationLifecycleService(
             canRequestMutualCompletion = !terminal &&
                 !conversationLifecycleDue &&
                 !pendingExpired &&
-                activeRequest == null &&
+                blockingRequest == null &&
                 mutualEligibleAt != null &&
                 !now.isBefore(mutualEligibleAt) &&
                 bothMessaged &&
@@ -559,14 +603,14 @@ class SecondChatConversationLifecycleService(
             canClaimPartnerInactivity = !terminal &&
                 !conversationLifecycleDue &&
                 !pendingExpired &&
-                activeRequest == null &&
+                blockingRequest == null &&
                 latest != null &&
                 latest.senderId == userId &&
                 inactivityClaimableAt != null &&
                 !now.isBefore(inactivityClaimableAt) &&
                 inactivityClosesAt != null &&
                 now.isBefore(inactivityClosesAt),
-            mustRespondToPartner = !terminal && !conversationLifecycleDue && myMustRespond,
+            mustRespondToPartner = !terminal && !conversationLifecycleDue && !pendingExpired && myMustRespond,
             lastMessageAt = chat.lastMessageAt,
             lastMessageSenderId = chat.lastMessageSenderId
         )
@@ -653,48 +697,102 @@ class SecondChatConversationLifecycleService(
         return SecondChatConversationContext(connection, chat)
     }
 
-    private fun resolveDueInitialSilenceOrInactivity(
+    /**
+     * Canonical terminal precedence for an ACTIVE second chat, evaluated under the Chat lock.
+     *
+     * Candidate outcomes are due when `now >= deadline`:
+     * - an expired pending partner-inactivity claim (`expiresAt`);
+     * - initial silence (`conversationStartedAt + initial-silence minutes`, no message yet);
+     * - automatic partner inactivity (`max(lastMessageAt, conversationStartedAt) + automatic-close minutes`);
+     * - absolute timeout (`timeoutAt`).
+     *
+     * The earliest due deadline wins. At equal instants conversation outcomes precede the neutral
+     * absolute timeout, matching the scheduler processing order. Returns true when a terminal
+     * outcome was committed to the chat in this transaction.
+     */
+    private fun resolveDueTerminalOutcome(
         chat: Chat,
-        now: OffsetDateTime
-    ): Boolean? {
+        now: OffsetDateTime,
+        trigger: LifecycleTransitionTrigger
+    ): Boolean {
         if (chat.status != ChatStatus.ACTIVE || chat.chatType != ChatType.SECOND_CHAT) {
-            return null
+            return false
         }
-        val connection = chat.connectionId?.let { connectionRepository.findById(it).orElse(null) } ?: return null
-        if (chat.lastMessageAt == null) {
-            val conversationStartedAt = chat.conversationStartedAt ?: return null
-            if (!conversationStartedAt.plusMinutes(initialSilenceAutomaticCloseAfterMinutes).isAfter(now)) {
-                finishInitialSilence(connection, chat, now)
-                return true
+        val connection = chat.connectionId?.let { connectionRepository.findById(it).orElse(null) } ?: return false
+        val expiredInactivityClaim =
+            findPendingRequestForUpdate(connection.id)?.takeIf {
+                it.type == SecondChatResolutionRequestType.PARTNER_INACTIVITY &&
+                    it.chatId == chat.id &&
+                    !it.expiresAt.isAfter(now)
             }
-            return null
-        }
-        val lastSenderId = chat.lastMessageSenderId ?: return null
-        val responseClockStartedAt = responseClockStartedAt(chat) ?: return null
-        if (!responseClockStartedAt.plusMinutes(inactivityAutomaticCloseAfterMinutes).isAfter(now)) {
-            resolveDueCompletionBeforeTerminal(connection.id, now)
-            findPendingRequestForUpdate(connection.id)
-                ?.takeIf { it.type == SecondChatResolutionRequestType.PARTNER_INACTIVITY }
-                ?.let {
-                    resolvePartnerInactivityClaimLocked(connection, chat, it, now)
+
+        val dueOutcomes =
+            listOfNotNull(
+                expiredInactivityClaim?.let { DueTerminalOutcome(DueTerminalOutcomeType.PARTNER_INACTIVITY_CLAIM, it.expiresAt) },
+                initialSilenceDeadline(chat)?.let { DueTerminalOutcome(DueTerminalOutcomeType.INITIAL_SILENCE, it) },
+                automaticInactivityDeadline(chat)?.let { DueTerminalOutcome(DueTerminalOutcomeType.AUTOMATIC_INACTIVITY, it) },
+                DueTerminalOutcome(DueTerminalOutcomeType.ABSOLUTE_TIMEOUT, chat.timeoutAt)
+            )
+                .filter { !it.deadline.isAfter(now) }
+                // Stable sort: equal instants keep the declaration order above.
+                .sortedBy { it.deadline.toInstant() }
+
+        for (outcome in dueOutcomes) {
+            when (outcome.type) {
+                DueTerminalOutcomeType.PARTNER_INACTIVITY_CLAIM -> {
+                    // An invalid claim is cancelled and the next due outcome is evaluated.
+                    if (resolvePartnerInactivityClaimLocked(connection, chat, expiredInactivityClaim!!, now, trigger)) {
+                        return true
+                    }
+                }
+
+                DueTerminalOutcomeType.INITIAL_SILENCE -> {
+                    finishInitialSilence(connection, chat, now, outcome.deadline, trigger)
                     return true
                 }
-            finishPartnerInactivity(connection, chat, connection.partnerUserId(lastSenderId), now)
-            return true
+
+                DueTerminalOutcomeType.AUTOMATIC_INACTIVITY -> {
+                    resolveDueCompletionBeforeTerminal(connection.id, now, trigger)
+                    findPendingRequestForUpdate(connection.id)
+                        ?.takeIf { it.type == SecondChatResolutionRequestType.PARTNER_INACTIVITY }
+                        ?.let { cancelRequest(it, now) }
+                    finishPartnerInactivity(
+                        connection = connection,
+                        chat = chat,
+                        abandonedUserId = connection.partnerUserId(chat.lastMessageSenderId!!),
+                        now = now,
+                        deadlineTransition = DeadlineTransition(
+                            transition = LifecycleDeadlineTransition.SECOND_CHAT_AUTOMATIC_INACTIVITY,
+                            deadline = outcome.deadline,
+                            trigger = trigger
+                        )
+                    )
+                    return true
+                }
+
+                DueTerminalOutcomeType.ABSOLUTE_TIMEOUT -> {
+                    resolveDueCompletionBeforeTerminal(connection.id, now, trigger)
+                    findPendingRequestForUpdate(connection.id)
+                        ?.takeIf { it.type == SecondChatResolutionRequestType.PARTNER_INACTIVITY }
+                        ?.let { cancelRequest(it, now) }
+                    finishSecondChat(
+                        connection = connection,
+                        chat = chat,
+                        status = ChatStatus.EXPIRED,
+                        endedReason = ChatEndReason.ABSOLUTE_TIMEOUT,
+                        now = now,
+                        reliabilityRecorder = {},
+                        deadlineTransition = DeadlineTransition(
+                            transition = LifecycleDeadlineTransition.SECOND_CHAT_ABSOLUTE_TIMEOUT,
+                            deadline = outcome.deadline,
+                            trigger = trigger
+                        )
+                    )
+                    return true
+                }
+            }
         }
-        if (!chat.timeoutAt.isAfter(now)) {
-            resolveDueCompletionBeforeTerminal(connection.id, now)
-            finishSecondChat(
-                connection = connection,
-                chat = chat,
-                status = ChatStatus.EXPIRED,
-                endedReason = ChatEndReason.ABSOLUTE_TIMEOUT,
-                now = now,
-                reliabilityRecorder = {}
-            )
-            return true
-        }
-        return null
+        return false
     }
 
     private fun responseClockStartedAt(chat: Chat): OffsetDateTime? {
@@ -703,40 +801,48 @@ class SecondChatConversationLifecycleService(
         return maxOf(lastMessageAt, conversationStartedAt)
     }
 
+    private fun initialSilenceDeadline(chat: Chat): OffsetDateTime? {
+        if (chat.lastMessageAt != null) {
+            return null
+        }
+        return chat.conversationStartedAt?.plusMinutes(initialSilenceAutomaticCloseAfterMinutes)
+    }
+
+    private fun automaticInactivityDeadline(chat: Chat): OffsetDateTime? {
+        if (chat.lastMessageSenderId == null) {
+            return null
+        }
+        return responseClockStartedAt(chat)?.plusMinutes(inactivityAutomaticCloseAfterMinutes)
+    }
+
     private fun isInitialSilenceDue(chat: Chat, now: OffsetDateTime): Boolean {
-        if (chat.status != ChatStatus.ACTIVE || chat.chatType != ChatType.SECOND_CHAT || chat.lastMessageAt != null) {
+        if (chat.status != ChatStatus.ACTIVE || chat.chatType != ChatType.SECOND_CHAT) {
             return false
         }
-        val conversationStartedAt = chat.conversationStartedAt ?: return false
-        return !conversationStartedAt.plusMinutes(initialSilenceAutomaticCloseAfterMinutes).isAfter(now)
+        return initialSilenceDeadline(chat)?.isAfter(now) == false
     }
 
     private fun isPartnerInactivityDue(chat: Chat, now: OffsetDateTime): Boolean {
-        if (
-            chat.status != ChatStatus.ACTIVE ||
-            chat.chatType != ChatType.SECOND_CHAT ||
-            chat.lastMessageAt == null ||
-            chat.lastMessageSenderId == null
-        ) {
+        if (chat.status != ChatStatus.ACTIVE || chat.chatType != ChatType.SECOND_CHAT) {
             return false
         }
-        val responseClockStartedAt = responseClockStartedAt(chat) ?: return false
-        return !responseClockStartedAt.plusMinutes(inactivityAutomaticCloseAfterMinutes).isAfter(now)
+        return automaticInactivityDeadline(chat)?.isAfter(now) == false
     }
 
-    private fun resolveDueCompletionBeforeTerminal(connectionId: UUID, now: OffsetDateTime) {
+    private fun resolveDueCompletionBeforeTerminal(
+        connectionId: UUID,
+        now: OffsetDateTime,
+        trigger: LifecycleTransitionTrigger
+    ) {
         val pending = findPendingRequestForUpdate(connectionId) ?: return
         if (pending.type != SecondChatResolutionRequestType.MUTUAL_COMPLETION) {
             return
         }
-        pending.status =
-            if (!pending.expiresAt.isAfter(now)) {
-                SecondChatResolutionRequestStatus.TIMED_OUT
-            } else {
-                SecondChatResolutionRequestStatus.CANCELLED
-            }
-        pending.resolvedAt = now
-        resolutionRequestRepository.save(pending)
+        if (!pending.expiresAt.isAfter(now)) {
+            timeOutCompletionRequest(pending, now, trigger)
+        } else {
+            cancelRequest(pending, now)
+        }
     }
 
     private fun resolveDueNonTerminalCompletionRequest(chat: Chat, now: OffsetDateTime) {
@@ -746,17 +852,36 @@ class SecondChatConversationLifecycleService(
             pending.type == SecondChatResolutionRequestType.MUTUAL_COMPLETION &&
             !pending.expiresAt.isAfter(now)
         ) {
-            pending.status = SecondChatResolutionRequestStatus.TIMED_OUT
-            pending.resolvedAt = now
-            resolutionRequestRepository.save(pending)
+            timeOutCompletionRequest(pending, now, LifecycleTransitionTrigger.REQUEST)
         }
+    }
+
+    /**
+     * Marks a pending mutual-completion request TIMED_OUT (`now >= expiresAt`). This outcome is
+     * non-terminal: the chat stays ACTIVE and the requester cooldown is measured from `expiresAt`.
+     */
+    private fun timeOutCompletionRequest(
+        request: SecondChatResolutionRequest,
+        now: OffsetDateTime,
+        trigger: LifecycleTransitionTrigger
+    ) {
+        request.status = SecondChatResolutionRequestStatus.TIMED_OUT
+        request.resolvedAt = now
+        resolutionRequestRepository.save(request)
+        lifecycleTransitionMetrics.recordDeadlineTransition(
+            transition = LifecycleDeadlineTransition.SECOND_CHAT_MUTUAL_COMPLETION_TIMEOUT,
+            trigger = trigger,
+            deadline = request.expiresAt,
+            decidedAt = now
+        )
     }
 
     private fun resolvePartnerInactivityClaimLocked(
         connection: Connection,
         chat: Chat,
         request: SecondChatResolutionRequest,
-        now: OffsetDateTime
+        now: OffsetDateTime,
+        trigger: LifecycleTransitionTrigger
     ): Boolean {
         if (
             request.status != SecondChatResolutionRequestStatus.PENDING ||
@@ -772,9 +897,7 @@ class SecondChatConversationLifecycleService(
             referenceMessage.senderId != request.requesterUserId ||
             request.responderUserId != connection.partnerUserId(request.requesterUserId)
         ) {
-            request.status = SecondChatResolutionRequestStatus.CANCELLED
-            request.resolvedAt = now
-            resolutionRequestRepository.save(request)
+            cancelRequest(request, now)
             return false
         }
         val latestMessage = latestMessage(chat)
@@ -782,22 +905,32 @@ class SecondChatConversationLifecycleService(
             latestMessage?.id != referenceMessage.id ||
             chat.lastMessageSenderId != request.requesterUserId
         ) {
-            request.status = SecondChatResolutionRequestStatus.CANCELLED
-            request.resolvedAt = now
-            resolutionRequestRepository.save(request)
+            cancelRequest(request, now)
             return false
         }
         request.status = SecondChatResolutionRequestStatus.COMPLETED
         request.resolvedAt = now
         resolutionRequestRepository.save(request)
-        finishPartnerInactivity(connection, chat, request.responderUserId, now)
+        finishPartnerInactivity(
+            connection = connection,
+            chat = chat,
+            abandonedUserId = request.responderUserId,
+            now = now,
+            deadlineTransition = DeadlineTransition(
+                transition = LifecycleDeadlineTransition.SECOND_CHAT_PARTNER_INACTIVITY_CLAIM,
+                deadline = request.expiresAt,
+                trigger = trigger
+            )
+        )
         return true
     }
 
     private fun finishInitialSilence(
         connection: Connection,
         chat: Chat,
-        now: OffsetDateTime
+        now: OffsetDateTime,
+        deadline: OffsetDateTime,
+        trigger: LifecycleTransitionTrigger
     ) {
         finishSecondChat(
             connection = connection,
@@ -816,7 +949,12 @@ class SecondChatConversationLifecycleService(
                         occurredAt = now
                     )
                 }
-            }
+            },
+            deadlineTransition = DeadlineTransition(
+                transition = LifecycleDeadlineTransition.SECOND_CHAT_INITIAL_SILENCE,
+                deadline = deadline,
+                trigger = trigger
+            )
         )
     }
 
@@ -824,7 +962,8 @@ class SecondChatConversationLifecycleService(
         connection: Connection,
         chat: Chat,
         abandonedUserId: UUID,
-        now: OffsetDateTime
+        now: OffsetDateTime,
+        deadlineTransition: DeadlineTransition
     ) {
         finishSecondChat(
             connection = connection,
@@ -841,7 +980,8 @@ class SecondChatConversationLifecycleService(
                     relatedChatId = chat.id,
                     occurredAt = now
                 )
-            }
+            },
+            deadlineTransition = deadlineTransition
         )
     }
 
@@ -851,7 +991,8 @@ class SecondChatConversationLifecycleService(
         status: ChatStatus,
         endedReason: ChatEndReason,
         now: OffsetDateTime,
-        reliabilityRecorder: () -> Unit
+        reliabilityRecorder: () -> Unit,
+        deadlineTransition: DeadlineTransition? = null
     ) {
         if (chat.status != ChatStatus.ACTIVE) {
             return
@@ -876,6 +1017,14 @@ class SecondChatConversationLifecycleService(
         )
         connectionService.releaseEngagement(connection.id)
         bumpBoth(connection, "second_chat_conversation_read_only")
+        deadlineTransition?.let {
+            lifecycleTransitionMetrics.recordDeadlineTransition(
+                transition = it.transition,
+                trigger = it.trigger,
+                deadline = it.deadline,
+                decidedAt = now
+            )
+        }
     }
 
     private fun cancelRequest(request: SecondChatResolutionRequest, now: OffsetDateTime) {
@@ -884,6 +1033,11 @@ class SecondChatConversationLifecycleService(
         resolutionRequestRepository.save(request)
     }
 
+    /**
+     * Requester cooldown after the latest rejected, timed-out or cancelled mutual-completion
+     * request. A timeout starts the cooldown at the authoritative `expiresAt`, not at the
+     * (possibly later) instant a scheduler or request persisted it.
+     */
     private fun mutualCompletionCooldownUntil(connectionId: UUID, requesterUserId: UUID): OffsetDateTime? =
         resolutionRequestRepository.findLatestResolvedByRequesterAndType(
             connectionId = connectionId,
@@ -895,7 +1049,15 @@ class SecondChatConversationLifecycleService(
                 SecondChatResolutionRequestStatus.CANCELLED
             ),
             pageable = PageRequest.of(0, 1)
-        ).firstOrNull()?.resolvedAt?.plusSeconds(mutualCompletionRequesterCooldownSeconds)
+        ).firstOrNull()?.let { latest ->
+            val cooldownStartedAt =
+                if (latest.status == SecondChatResolutionRequestStatus.TIMED_OUT) {
+                    latest.expiresAt
+                } else {
+                    latest.resolvedAt
+                }
+            cooldownStartedAt?.plusSeconds(mutualCompletionRequesterCooldownSeconds)
+        }
 
     private fun findPendingRequestForUpdate(connectionId: UUID): SecondChatResolutionRequest? =
         resolutionRequestRepository.findByConnectionIdAndStatusForUpdate(
@@ -966,5 +1128,23 @@ class SecondChatConversationLifecycleService(
     private data class SecondChatConversationContext(
         val connection: Connection,
         val chat: Chat
+    )
+
+    private enum class DueTerminalOutcomeType {
+        PARTNER_INACTIVITY_CLAIM,
+        INITIAL_SILENCE,
+        AUTOMATIC_INACTIVITY,
+        ABSOLUTE_TIMEOUT
+    }
+
+    private data class DueTerminalOutcome(
+        val type: DueTerminalOutcomeType,
+        val deadline: OffsetDateTime
+    )
+
+    private data class DeadlineTransition(
+        val transition: LifecycleDeadlineTransition,
+        val deadline: OffsetDateTime,
+        val trigger: LifecycleTransitionTrigger
     )
 }

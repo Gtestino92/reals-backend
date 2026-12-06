@@ -1,11 +1,15 @@
 package com.reals.backend.integration.postgres
 
 import com.reals.backend.domain.ActiveEngagementLock
+import com.reals.backend.domain.AuditAggregateType
+import com.reals.backend.domain.AuditEventType
 import com.reals.backend.domain.ChatStatus
 import com.reals.backend.domain.EngagementType
 import com.reals.backend.domain.Match
 import com.reals.backend.domain.MatchState
+import com.reals.backend.domain.SecondChatResolutionRequestStatus
 import com.reals.backend.repository.matching.MatchmakingPairExclusionPolicy
+import com.reals.backend.service.ChatService
 import com.reals.backend.service.exception.DomainConflictException
 import com.reals.backend.service.exception.DomainErrorCode
 import java.time.OffsetDateTime
@@ -97,7 +101,7 @@ class SecondChatEngagementPostgresIT : PostgresITBase() {
         try {
             val worker = pool.submit {
                 tx.executeWithoutResult {
-                    assertTrue(chatLifecycleService.expireSecondChatToReadOnly(setup.secondChatId))
+                    assertTrue(secondChatConversationLifecycleService.processAbsoluteTimeout(setup.secondChatId))
                     resolved.countDown()
                     assertTrue(commit.await(20, TimeUnit.SECONDS))
                 }
@@ -155,5 +159,96 @@ class SecondChatEngagementPostgresIT : PostgresITBase() {
         assertTrue(chatLifecycleService.closeExpiredReadOnlySecondChat(chat.id))
         chatRepository.flush()
         checkPolicies(false, end)
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `duplicate absolute timeout runs commit one terminal outcome`() {
+        val tx = TransactionTemplate(manager)
+        val setup = tx.execute { createActiveSecondChat() }!!
+        val timeoutAt = OffsetDateTime.now().minusSeconds(1)
+        tx.executeWithoutResult { chatRepository.updateTimeoutAt(setup.secondChatId, timeoutAt) }
+        val versions = listOf(setup.userAId, setup.userBId).associateWith { homeStatusService.getOrCreateStatus(it).version }
+
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        val outcomes = try {
+            val runs = List(2) {
+                pool.submit<Boolean> {
+                    start.await()
+                    secondChatConversationLifecycleService.processAbsoluteTimeout(setup.secondChatId, timeoutAt.plusSeconds(1))
+                }
+            }
+            start.countDown()
+            runs.map { it.get(20, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        assertEquals(listOf(false, true), outcomes.sorted())
+        val chat = chatRepository.findById(setup.secondChatId).orElseThrow()
+        assertEquals(ChatStatus.EXPIRED, chat.status)
+        assertEquals(
+            1,
+            auditEventRepository.findAll().count {
+                it.eventType == AuditEventType.CHAT_ENDED &&
+                    it.aggregateType == AuditAggregateType.CHAT &&
+                    it.aggregateId == setup.secondChatId
+            }
+        )
+        assertNoConnectionLocks(setup.userAId, setup.userBId)
+        versions.forEach { (userId, version) ->
+            assertEquals(version + 1, homeStatusService.getOrCreateStatus(userId).version)
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `message and scheduler racing at mutual completion expiry keep the chat writable`() {
+        val tx = TransactionTemplate(manager)
+        val setup = tx.execute { createActiveSecondChat() }!!
+        val started = chatRepository.findById(setup.secondChatId).orElseThrow().conversationStartedAt!!
+        val request = tx.execute {
+            sendMessageOrThrow(setup.secondChatId, setup.userAId, "Mensaje A", started.plusMinutes(1))
+            sendMessageOrThrow(setup.secondChatId, setup.userBId, "Mensaje B", started.plusMinutes(9))
+            secondChatConversationLifecycleService.createMutualCompletionRequest(
+                connectionId = setup.connectionId,
+                requesterUserId = setup.userAId,
+                now = started.plusMinutes(10)
+            ).request!!
+        }!!
+        val expiresAt = request.expiresAt
+
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        // Whichever transaction locks the chat first owns the timeout; the other one is a no-op.
+        val (sent, _) = try {
+            val message = pool.submit<ChatService.SendMessageResult> {
+                start.await()
+                chatService.sendMessageWithResult(
+                    chatId = setup.secondChatId,
+                    senderId = setup.userBId,
+                    content = "Sigo aquí",
+                    now = expiresAt
+                )
+            }
+            val scheduler = pool.submit<Boolean> {
+                start.await()
+                secondChatConversationLifecycleService.processExpiredMutualCompletionRequest(request.id, expiresAt)
+            }
+            start.countDown()
+            message.get(20, TimeUnit.SECONDS) to scheduler.get(20, TimeUnit.SECONDS)
+        } finally {
+            pool.shutdownNow()
+        }
+
+        assertTrue(sent is ChatService.SendMessageResult.Sent)
+        val persisted = secondChatResolutionRequestRepository.findById(request.id).orElseThrow()
+        assertEquals(SecondChatResolutionRequestStatus.TIMED_OUT, persisted.status)
+        assertEquals(expiresAt.toInstant(), persisted.resolvedAt?.toInstant())
+        val chat = chatRepository.findById(setup.secondChatId).orElseThrow()
+        assertEquals(ChatStatus.ACTIVE, chat.status)
+        assertEquals(setup.userBId, chat.lastMessageSenderId)
+        assertEquals(3, chatMessageRepository.findByChatSessionIdOrderBySentAtAsc(setup.secondChatId).size)
     }
 }

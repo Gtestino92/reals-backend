@@ -62,10 +62,19 @@ scheduler:
     fixed-delay: 60000
     batch-size: 100
 
-  # Expires active second chats into read-only mode, then closes them after retention.
+  # Second-chat retention lane: closes confirmed windows that expired without a chat,
+  # times out AVAILABLE chats and closes read-only chats after retention.
   second-chat-lifecycle-job:
     fixed-delay: 120000
     batch-size: 100
+
+  # Second-chat deadline lane: resolves user-visible deadlines (no-show claims, hard
+  # cutoff, mutual-completion expiry, inactivity claims, initial silence, automatic
+  # inactivity and active absolute timeout). Uses the lifecycle batch size per category.
+  # Keep lock-at-least-for <= fixed-delay so the minimum ShedLock hold never throttles it.
+  second-chat-deadline-job:
+    fixed-delay: 10000
+    lock-at-least-for: PT5S
 
   # Sends a privacy-safe reminder before a confirmed second-chat start time.
   # Runs every minute so 10-minute reminders are picked up within a 1-minute window.
