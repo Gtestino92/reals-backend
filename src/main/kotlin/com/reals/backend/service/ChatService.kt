@@ -272,7 +272,7 @@ class ChatService(
         messageId: UUID,
         userId: UUID,
         reactionType: ChatMessageReactionType,
-        now: OffsetDateTime = OffsetDateTime.now()
+        now: OffsetDateTime? = null
     ): ChatMessage =
         chatMessageService.putMessageReaction(
             chatId = chatId,

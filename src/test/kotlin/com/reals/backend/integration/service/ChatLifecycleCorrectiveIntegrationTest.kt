@@ -3,6 +3,7 @@ package com.reals.backend.integration.service
 import com.reals.backend.domain.AuditAggregateType
 import com.reals.backend.domain.AuditEventType
 import com.reals.backend.domain.ChatEndReason
+import com.reals.backend.domain.ChatExitRequestStatus
 import com.reals.backend.domain.ChatMessageReactionType
 import com.reals.backend.domain.ChatStatus
 import com.reals.backend.domain.MatchState
@@ -535,6 +536,76 @@ class ChatLifecycleCorrectiveIntegrationTest : BaseIT() {
     )
 
     /** Both participants messaged; B sent last at +9min, so automatic inactivity is due at +19min. */
+    // ---------------------------------------------------------------- First Chat exit (C03)
+
+    @Test
+    fun `first chat ordinary exit actions cannot override a due inactivity outcome`() {
+        val setup = createMatchWithFirstChat("corrective-exit-inactivity")
+        val pending = chatExitService.requestMutualCancellation(setup.firstChatId, setup.userAId)
+        makeFirstChatInactivityDue(setup.firstChatId)
+
+        val actions: List<() -> Unit> = listOf(
+            { chatExitService.requestMutualCancellation(setup.firstChatId, setup.userAId) },
+            { chatExitService.acceptMutualCancellation(setup.firstChatId, pending.id, setup.userBId) },
+            { chatExitService.rejectMutualCancellation(setup.firstChatId, pending.id, setup.userBId) },
+            { chatExitService.timeoutMutualCancellation(setup.firstChatId, pending.id, setup.userAId) },
+            { chatExitService.cancelChatUnilaterally(setup.firstChatId, setup.userAId) }
+        )
+        actions.forEach { action ->
+            val error = assertThrows(DomainConflictException::class.java) { action() }
+            assertEquals(DomainErrorCode.CHAT_ABANDONED, error.code)
+        }
+
+        // Side-effect free: nothing was cancelled, rewarded or penalized by the exit attempts.
+        assertEquals(ChatStatus.ACTIVE, chatStatus(setup.firstChatId))
+        assertEquals(ChatExitRequestStatus.PENDING, chatExitRequestRepository.findById(pending.id).orElseThrow().status)
+        assertEquals(1, chatExitRequestRepository.findByChatIdOrderByCreatedAtDesc(setup.firstChatId).size)
+        assertEquals(0, chatEndedAuditCount(setup.firstChatId))
+        assertEquals(0, userReliabilityEventRepository.findAll().count { it.relatedChatId == setup.firstChatId })
+
+        // A pending mutual cancellation does not pause inactivity: the canonical outcome applies.
+        assertTrue(chatLifecycleService.processFirstChatDeadline(setup.firstChatId, OffsetDateTime.now()))
+        val chat = chatRepository.findById(setup.firstChatId).orElseThrow()
+        assertEquals(ChatStatus.ABANDONED, chat.status)
+        assertEquals(ChatEndReason.INACTIVITY_TIMEOUT, chat.endedReason)
+    }
+
+    @Test
+    fun `first chat exit before the inactivity deadline keeps unilateral cancellation semantics`() {
+        val setup = createMatchWithFirstChat("corrective-exit-before-deadline")
+        chatRepository.findById(setup.firstChatId).orElseThrow().let {
+            it.startedAt = OffsetDateTime.now().minusMinutes(4)
+            chatRepository.saveAndFlush(it)
+        }
+
+        val outcome = chatExitService.cancelChatUnilaterally(setup.firstChatId, setup.userAId)
+
+        assertEquals(ChatStatus.CANCELLED, outcome.chat.status)
+        assertEquals(ChatEndReason.UNILATERAL_CANCEL, outcome.chat.endedReason)
+    }
+
+    @Test
+    fun `first chat safety cancellation stays available after inactivity is due`() {
+        val setup = createMatchWithFirstChat("corrective-exit-safety")
+        makeFirstChatInactivityDue(setup.firstChatId)
+
+        val outcome = chatExitService.cancelChatForSafety(
+            chatId = setup.firstChatId,
+            reporterUserId = setup.userAId,
+            details = "Mensajes inapropiados"
+        )
+
+        assertEquals(ChatStatus.CANCELLED, outcome.chat.status)
+        assertEquals(ChatEndReason.SAFETY_REPORT, outcome.chat.endedReason)
+    }
+
+    private fun makeFirstChatInactivityDue(chatId: UUID) {
+        val chat = chatRepository.findById(chatId).orElseThrow()
+        chat.startedAt = OffsetDateTime.now().minusMinutes(6)
+        chat.lastMessageAt = null
+        chatRepository.saveAndFlush(chat)
+    }
+
     private fun mutualCompletionReady(): SecondFixture {
         val setup = createActiveSecondChat()
         val startedAt = chatRepository.findById(setup.secondChatId).orElseThrow().conversationStartedAt!!

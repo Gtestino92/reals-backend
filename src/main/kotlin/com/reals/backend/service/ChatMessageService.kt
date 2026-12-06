@@ -20,7 +20,9 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.UUID
 
 @Service
@@ -37,6 +39,7 @@ class ChatMessageService(
     private val chatAudioPolicyService: ChatAudioPolicyService,
     private val mediaCleanupTaskService: MediaCleanupTaskService,
     private val readMetrics: ReadMetrics,
+    private val clock: Clock,
 
     @param:Value("\${chat.messages.page-limit-default:200}")
     private val defaultMessagePageLimit: Int
@@ -138,7 +141,7 @@ class ChatMessageService(
         }
 
         // Authoritative clock for this write, read after the Chat lock and the replay check.
-        val effectiveNow = now ?: OffsetDateTime.now()
+        val effectiveNow = now ?: currentTime()
 
         chatAccessService.requireChatPairNotBlocked(chat)
         val admission =
@@ -243,7 +246,7 @@ class ChatMessageService(
         if (chat.status != ChatStatus.ACTIVE) {
             return DueLifecycleResolution.NotDue
         }
-        return when (val lifecycle = resolveMessageLifecycle(chat, now ?: OffsetDateTime.now())) {
+        return when (val lifecycle = resolveMessageLifecycle(chat, now ?: currentTime())) {
             is MessageLifecycle.Admitted -> DueLifecycleResolution.NotDue
             is MessageLifecycle.Rejected ->
                 DueLifecycleResolution.RejectedAfterResolution(code = lifecycle.code, message = lifecycle.message)
@@ -276,7 +279,7 @@ class ChatMessageService(
             return SendAudioMessageResult.Replayed(existing)
         }
         // Authoritative clock read after the Chat lock, not before upload or lock waits.
-        val effectiveNow = now ?: OffsetDateTime.now()
+        val effectiveNow = now ?: currentTime()
         val resolvedReplyTarget = resolveReplyTarget(
             chat = chat,
             senderId = senderId,
@@ -334,7 +337,7 @@ class ChatMessageService(
         messageId: UUID,
         userId: UUID,
         reactionType: ChatMessageReactionType,
-        now: OffsetDateTime = OffsetDateTime.now()
+        now: OffsetDateTime? = null
     ): ChatMessage {
         if (reactionType != ChatMessageReactionType.HEART) {
             throw reactionNotAvailable()
@@ -342,6 +345,8 @@ class ChatMessageService(
 
         val chat = chatAccessService.findByIdForUpdateOrThrow(chatId)
         chatAccessService.validateChatParticipant(chat, userId)
+        // Authoritative clock read after the Chat lock; an explicit value is only for tests.
+        val effectiveNow = now ?: currentTime()
 
         val message =
             chatMessageRepository.findById(messageId)
@@ -366,7 +371,7 @@ class ChatMessageService(
         // HEART is not conversational activity: eligibility is checked side-effect free at `now`
         // (a due terminal outcome rejects it without being persisted here, and nothing is reset,
         // extended or cancelled). Message writes, not reactions, persist due outcomes.
-        chatLifecycleService.validateActiveChatWindowSideEffectFree(chat, now)
+        chatLifecycleService.validateActiveChatWindowSideEffectFree(chat, effectiveNow)
         requireSecondChatJoinedForMessage(chat, userId)
         if (chat.chatType == ChatType.FIRST_CHAT) {
             firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, userId)
@@ -374,7 +379,7 @@ class ChatMessageService(
         }
         secondChatConversationLifecycleService.requireSecondChatMetadataMutationAllowed(
             chat = chat,
-            now = now
+            now = effectiveNow
         )
 
         if (!isCurrentlyReactableMessage(chatId = chatId, userId = userId, message = message)) {
@@ -384,6 +389,10 @@ class ChatMessageService(
         message.reactionType = ChatMessageReactionType.HEART
         return chatMessageRepository.save(message)
     }
+
+    /** Authoritative backend clock for chat writes; read only after the Chat lock. */
+    private fun currentTime(): OffsetDateTime =
+        OffsetDateTime.ofInstant(clock.instant(), ZoneId.systemDefault())
 
     fun getMessages(
         chatId: UUID,

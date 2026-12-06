@@ -27,7 +27,9 @@ import org.springframework.data.domain.PageRequest
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.UUID
 
 @Service
@@ -44,6 +46,7 @@ class SecondChatConversationLifecycleService(
     private val auditEventService: AuditEventService,
     private val homeStateInvalidationService: HomeStateInvalidationService,
     private val lifecycleTransitionMetrics: LifecycleTransitionMetrics,
+    private val clock: Clock,
 
     @param:Value("\${chat.second-chat.read-only-retention-minutes:1440}")
     private val readOnlyRetentionMinutes: Long,
@@ -78,7 +81,19 @@ class SecondChatConversationLifecycleService(
     data class RequestResult(
         val request: SecondChatResolutionRequest?,
         val status: SecondChatConversationStatus,
-        val created: Boolean
+        val created: Boolean,
+        /**
+         * Set when the requested action is rejected after an independently due settlement (an
+         * expired mutual-completion request timed out) was applied in this transaction. The
+         * settlement must commit, so the caller maps this to the HTTP conflict after the
+         * transactional call returns. Rejections found before any mutation are thrown as usual.
+         */
+        val rejection: RequestRejection? = null
+    )
+
+    data class RequestRejection(
+        val code: DomainErrorCode,
+        val message: String
     )
 
     sealed interface CompletionDecisionResult {
@@ -127,12 +142,26 @@ class SecondChatConversationLifecycleService(
         val lastMessageSenderId: UUID?
     )
 
+    /**
+     * HTTP write: [now] is resolved after the Chat lock (authoritative backend clock) unless a
+     * test injects it explicitly, so a request that waited for the lock across a deadline is
+     * evaluated at the time it actually obtained the lock.
+     */
     fun createMutualCompletionRequest(
         connectionId: UUID,
         requesterUserId: UUID,
-        now: OffsetDateTime = OffsetDateTime.now()
+        now: OffsetDateTime? = null
     ): RequestResult {
         val context = lockedActiveConversationContext(connectionId, requesterUserId)
+        return createMutualCompletionRequestLocked(context, requesterUserId, now ?: currentTime())
+    }
+
+    private fun createMutualCompletionRequestLocked(
+        context: SecondChatConversationContext,
+        requesterUserId: UUID,
+        now: OffsetDateTime
+    ): RequestResult {
+        val connectionId = context.connection.id
         val chat = context.chat
         // A terminal outcome already due wins (and settles a pending completion request by
         // chronology); the 200 response then carries the terminal status and no new request.
@@ -143,9 +172,11 @@ class SecondChatConversationLifecycleService(
                 created = false
             )
         }
-        resolveDueNonTerminalCompletionRequest(context, now, LifecycleTransitionTrigger.REQUEST)
+        val settledExpiredRequest = settleDueNonTerminalCompletionRequest(context, now)
 
-        validateMutualCompletionEligible(context, requesterUserId, now)
+        mutualCompletionRejection(context, requesterUserId, now)?.let { rejection ->
+            return rejectAfterSettlement(rejection, settledExpiredRequest, context, requesterUserId, now)
+        }
 
         context.pendingRequest()?.let { pending ->
             if (
@@ -158,9 +189,15 @@ class SecondChatConversationLifecycleService(
                     created = false
                 )
             }
-            throw DomainConflictException(
-                code = DomainErrorCode.SECOND_CHAT_COMPLETION_REQUEST_ALREADY_PENDING,
-                message = "A second-chat resolution request is already pending for connection $connectionId"
+            return rejectAfterSettlement(
+                DomainConflictException(
+                    code = DomainErrorCode.SECOND_CHAT_COMPLETION_REQUEST_ALREADY_PENDING,
+                    message = "A second-chat resolution request is already pending for connection $connectionId"
+                ),
+                settledExpiredRequest,
+                context,
+                requesterUserId,
+                now
             )
         }
 
@@ -185,14 +222,26 @@ class SecondChatConversationLifecycleService(
         )
     }
 
+    /** HTTP write: [now] is resolved after the Chat lock unless a test injects it explicitly. */
     fun decideMutualCompletion(
         connectionId: UUID,
         requestId: UUID,
         responderUserId: UUID,
         decision: CompletionDecision,
-        now: OffsetDateTime = OffsetDateTime.now()
+        now: OffsetDateTime? = null
     ): CompletionDecisionResult {
         val context = lockedActiveConversationContext(connectionId, responderUserId)
+        return decideMutualCompletionLocked(context, requestId, responderUserId, decision, now ?: currentTime())
+    }
+
+    private fun decideMutualCompletionLocked(
+        context: SecondChatConversationContext,
+        requestId: UUID,
+        responderUserId: UUID,
+        decision: CompletionDecision,
+        now: OffsetDateTime
+    ): CompletionDecisionResult {
+        val connectionId = context.connection.id
         val chat = context.chat
         if (resolveDueTerminalOutcome(context, now, LifecycleTransitionTrigger.REQUEST)) {
             return CompletionDecisionResult.Rejected(
@@ -269,12 +318,22 @@ class SecondChatConversationLifecycleService(
         )
     }
 
+    /** HTTP write: [now] is resolved after the Chat lock unless a test injects it explicitly. */
     fun createPartnerInactivityClaim(
         connectionId: UUID,
         requesterUserId: UUID,
-        now: OffsetDateTime = OffsetDateTime.now()
+        now: OffsetDateTime? = null
     ): RequestResult {
         val context = lockedActiveConversationContext(connectionId, requesterUserId)
+        return createPartnerInactivityClaimLocked(context, requesterUserId, now ?: currentTime())
+    }
+
+    private fun createPartnerInactivityClaimLocked(
+        context: SecondChatConversationContext,
+        requesterUserId: UUID,
+        now: OffsetDateTime
+    ): RequestResult {
+        val connectionId = context.connection.id
         val chat = context.chat
         if (resolveDueTerminalOutcome(context, now, LifecycleTransitionTrigger.REQUEST)) {
             return RequestResult(
@@ -283,8 +342,10 @@ class SecondChatConversationLifecycleService(
                 created = false
             )
         }
-        resolveDueNonTerminalCompletionRequest(context, now, LifecycleTransitionTrigger.REQUEST)
-        validateInactivityClaimEligible(context, requesterUserId, now)
+        val settledExpiredRequest = settleDueNonTerminalCompletionRequest(context, now)
+        inactivityClaimRejection(context, requesterUserId, now)?.let { rejection ->
+            return rejectAfterSettlement(rejection, settledExpiredRequest, context, requesterUserId, now)
+        }
 
         context.pendingRequest()?.let { pending ->
             if (
@@ -297,16 +358,23 @@ class SecondChatConversationLifecycleService(
                     created = false
                 )
             }
-            throw DomainConflictException(
-                code = DomainErrorCode.SECOND_CHAT_INACTIVITY_CLAIM_ALREADY_PENDING,
-                message = "A second-chat resolution request is already pending for connection $connectionId"
+            return rejectAfterSettlement(
+                DomainConflictException(
+                    code = DomainErrorCode.SECOND_CHAT_INACTIVITY_CLAIM_ALREADY_PENDING,
+                    message = "A second-chat resolution request is already pending for connection $connectionId"
+                ),
+                settledExpiredRequest,
+                context,
+                requesterUserId,
+                now
             )
         }
 
+        // Both values were validated by inactivityClaimRejection under the same lock.
         val latestMessage = latestMessage(chat)
-            ?: throw inactivityClaimNotAvailable(connectionId)
+            ?: return rejectAfterSettlement(inactivityClaimNotAvailable(connectionId), settledExpiredRequest, context, requesterUserId, now)
         val responseClockStartedAt = responseClockStartedAt(chat)
-            ?: throw inactivityClaimNotAvailable(connectionId)
+            ?: return rejectAfterSettlement(inactivityClaimNotAvailable(connectionId), settledExpiredRequest, context, requesterUserId, now)
         val request =
             resolutionRequestRepository.saveAndFlush(
                 SecondChatResolutionRequest(
@@ -664,19 +732,25 @@ class SecondChatConversationLifecycleService(
         )
     }
 
-    private fun validateMutualCompletionEligible(
+    /**
+     * Returns why the requester cannot create a mutual-completion request now, or null when it is
+     * eligible. Returned rather than thrown so an already applied settlement can still commit.
+     * The pair-block check is done under the Chat lock by [lockedActiveConversationContext]
+     * before any mutation.
+     */
+    private fun mutualCompletionRejection(
         context: SecondChatConversationContext,
         requesterUserId: UUID,
         now: OffsetDateTime
-    ) {
+    ): DomainConflictException? {
         val chat = context.chat
         val conversationStartedAt = chat.conversationStartedAt
-            ?: throw completionNotAvailable(context.connection.id)
+            ?: return completionNotAvailable(context.connection.id)
         if (now.isBefore(conversationStartedAt.plusMinutes(mutualCompletionMinimumConversationMinutes))) {
-            throw completionNotAvailable(context.connection.id)
+            return completionNotAvailable(context.connection.id)
         }
         if (!chat.timeoutAt.isAfter(now)) {
-            throw DomainConflictException(
+            return DomainConflictException(
                 code = DomainErrorCode.SECOND_CHAT_EXPIRED,
                 message = "Second chat for connection ${context.connection.id} expired at ${chat.timeoutAt}"
             )
@@ -684,45 +758,71 @@ class SecondChatConversationLifecycleService(
         val bothJoined = participationRepository.findByConnectionId(context.connection.id)
             .count { it.attendanceStatus == SecondChatAttendanceStatus.ON_TIME || it.attendanceStatus == SecondChatAttendanceStatus.LATE } == 2
         if (!bothJoined) {
-            throw completionNotAvailable(context.connection.id)
+            return completionNotAvailable(context.connection.id)
         }
         if (
             !chatMessageRepository.existsByChatSessionIdAndSenderId(chat.id, context.connection.userAId) ||
             !chatMessageRepository.existsByChatSessionIdAndSenderId(chat.id, context.connection.userBId)
         ) {
-            throw completionNotAvailable(context.connection.id)
+            return completionNotAvailable(context.connection.id)
         }
         mutualCompletionCooldownUntil(context.connection.id, requesterUserId)?.let { cooldownUntil ->
             if (now.isBefore(cooldownUntil)) {
-                throw DomainConflictException(
+                return DomainConflictException(
                     code = DomainErrorCode.SECOND_CHAT_COMPLETION_REQUEST_COOLDOWN,
                     message = "Second-chat completion request cooldown is active until $cooldownUntil"
                 )
             }
         }
-        userBlockService.requirePairNotBlocked(context.connection.userAId, context.connection.userBId)
+        return null
     }
 
-    private fun validateInactivityClaimEligible(
+    /** Returns why the requester cannot claim partner inactivity now, or null when eligible. */
+    private fun inactivityClaimRejection(
         context: SecondChatConversationContext,
         requesterUserId: UUID,
         now: OffsetDateTime
-    ) {
+    ): DomainConflictException? {
         val chat = context.chat
         if (chat.conversationStartedAt == null || chat.lastMessageAt == null || chat.lastMessageSenderId == null) {
-            throw inactivityClaimNotAvailable(context.connection.id)
+            return inactivityClaimNotAvailable(context.connection.id)
         }
         val responseClockStartedAt = responseClockStartedAt(chat)
-            ?: throw inactivityClaimNotAvailable(context.connection.id)
-        val latestMessage = latestMessage(chat) ?: throw inactivityClaimNotAvailable(context.connection.id)
+            ?: return inactivityClaimNotAvailable(context.connection.id)
+        val latestMessage = latestMessage(chat) ?: return inactivityClaimNotAvailable(context.connection.id)
         if (latestMessage.senderId != requesterUserId || chat.lastMessageSenderId != requesterUserId) {
-            throw inactivityClaimNotAvailable(context.connection.id)
+            return inactivityClaimNotAvailable(context.connection.id)
         }
         val claimableAt = responseClockStartedAt.plusMinutes(inactivityClaimableAfterMinutes)
         val closesAt = responseClockStartedAt.plusMinutes(inactivityAutomaticCloseAfterMinutes)
         if (now.isBefore(claimableAt) || !now.isBefore(closesAt) || !chat.timeoutAt.isAfter(now)) {
-            throw inactivityClaimNotAvailable(context.connection.id)
+            return inactivityClaimNotAvailable(context.connection.id)
         }
+        return null
+    }
+
+    /**
+     * Rejects a requested action. Before any mutation the domain exception is thrown as usual.
+     * When an independently due settlement was already applied in this transaction, it must
+     * commit: a typed rejection is returned and mapped to the same HTTP conflict after commit
+     * (no rollback of the settlement, no `noRollbackFor`, no self-invoked `REQUIRES_NEW`).
+     */
+    private fun rejectAfterSettlement(
+        rejection: DomainConflictException,
+        settled: Boolean,
+        context: SecondChatConversationContext,
+        userId: UUID,
+        now: OffsetDateTime
+    ): RequestResult {
+        if (!settled) {
+            throw rejection
+        }
+        return RequestResult(
+            request = null,
+            status = buildStatus(context.connection, context.chat, userId, now),
+            created = false,
+            rejection = RequestRejection(code = rejection.code, message = rejection.message ?: rejection.code.name)
+        )
     }
 
     private fun lockedActiveConversationContext(
@@ -943,19 +1043,25 @@ class SecondChatConversationLifecycleService(
         return automaticInactivityDeadline(chat)?.isAfter(now) == false
     }
 
-    /** Times out an expired pending mutual-completion request when no terminal outcome won. */
-    private fun resolveDueNonTerminalCompletionRequest(
+    /**
+     * Request-path settlement of an expired pending mutual-completion request when no terminal
+     * outcome won: times it out (cooldown stays anchored to `expiresAt`) and invalidates both Home
+     * projections once. A live request is never touched. Returns true when it was settled.
+     */
+    private fun settleDueNonTerminalCompletionRequest(
         context: SecondChatConversationContext,
-        now: OffsetDateTime,
-        trigger: LifecycleTransitionTrigger
-    ) {
-        val pending = context.pendingRequest() ?: return
+        now: OffsetDateTime
+    ): Boolean {
+        val pending = context.pendingRequest() ?: return false
         if (
-            pending.type == SecondChatResolutionRequestType.MUTUAL_COMPLETION &&
-            !pending.expiresAt.isAfter(now)
+            pending.type != SecondChatResolutionRequestType.MUTUAL_COMPLETION ||
+            pending.expiresAt.isAfter(now)
         ) {
-            timeOutCompletionRequest(pending, now, trigger)
+            return false
         }
+        timeOutCompletionRequest(pending, now, LifecycleTransitionTrigger.REQUEST)
+        bumpBoth(context.connection, "second_chat_completion_request_timed_out")
+        return true
     }
 
     /**
@@ -1212,6 +1318,10 @@ class SecondChatConversationLifecycleService(
             lastMessageAt = null,
             lastMessageSenderId = null
         )
+
+    /** Authoritative backend clock for HTTP writes; read only after the aggregate lock. */
+    private fun currentTime(): OffsetDateTime =
+        OffsetDateTime.ofInstant(clock.instant(), ZoneId.systemDefault())
 
     private fun bumpBoth(connection: Connection, reason: String) {
         homeStateInvalidationService.bumpBoth(

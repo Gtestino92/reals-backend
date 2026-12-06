@@ -55,8 +55,18 @@ so a message committed after candidate selection makes the candidate a no-op
 chooses the terminal reason. A new text or audio message whose deadline is due
 commits the outcome and is then rejected with `CHAT_EXPIRED` or `CHAT_ABANDONED`
 after the transaction returns. Other First Chat request paths (decisions,
-guidance, reactions, exit actions and reads) validate the same deadlines without
-side effects and leave persistence to the scheduler or the next message write.
+guidance, reactions, ordinary exit actions and reads) validate the same deadlines
+without side effects and leave persistence to the scheduler or the next message
+write. Ordinary exit actions are mutual-cancellation creation, acceptance,
+rejection and client-triggered timeout, plus unilateral cancellation; once
+inactivity or the absolute timeout is due they are rejected with
+`CHAT_ABANDONED` or `CHAT_EXPIRED` instead of replacing the due outcome with a
+cancellation. A pending mutual cancellation does not pause inactivity (only
+decision-only mode disables it) and is not resolved automatically. Safety
+cancellation is deliberately not gated by inactivity, so an expired ordinary
+conversation window never makes safety reporting unavailable; it still requires
+an `ACTIVE` chat before the absolute timeout. HTTP writes read the backend clock
+only after the Chat lock is granted.
 
 `ChatStatus` remains the operational state. Persisted `ChatEndReason` records
 why a chat ended, such as safety report, unilateral cancellation, first-chat
@@ -229,6 +239,8 @@ Terminal precedence for an `ACTIVE` second chat is evaluated under the Chat lock
 When a terminal outcome wins, a pending mutual-completion request is settled against the winning business deadline, not against the processing time: it is `TIMED_OUT` when its `expiresAt` is at or before the terminal deadline (it genuinely expired first; at the same instant the non-terminal expiry is applied before the terminal outcome) and `CANCELLED` when it was still live at the terminal deadline. Example: automatic inactivity due at 18:10:00, request expiring at 18:10:30, processing at 18:10:35 resolves the inactivity and cancels the request. A pending partner-inactivity claim that did not win is cancelled. The absolute timeout sets `EXPIRED / ABSOLUTE_TIMEOUT`, settles a pending mutual-completion request, cancels a pending inactivity claim, records `CHAT_ENDED`, releases the connection's engagement locks and invalidates both participants' Home in the same transaction, like every other terminal conversation outcome.
 
 A mutual-completion request at or after `expiresAt` is non-terminal and non-blocking: the chat stays `ACTIVE`, and every mutation path marks it `TIMED_OUT` before validating the requested action (a message at exact expiry is accepted). The requester cooldown is measured from `expiresAt` for `TIMED_OUT` requests and from `resolvedAt` for `REJECTED` and `CANCELLED` ones, so the cooldown does not depend on when the timeout was persisted. Status reads apply the same rule without mutating: the persisted request is still returned as `activeResolutionRequest`, but it no longer suppresses other actions and the requester's `mutualCompletionCooldownUntil` is `expiresAt + cooldown` immediately.
+
+HTTP writes (messages, reactions, mutual-completion requests and decisions, partner-inactivity claims) read the authoritative backend clock only after the Chat lock is granted, so an action that waited for the lock across a deadline is evaluated, stamped and answered at the time it actually obtained the lock. Scheduler jobs instead pass one run-start time as a conservative cutoff: it can only defer a due outcome to the next run, never apply one early, and every candidate is still revalidated under the lock. An expired mutual-completion request settled by a request-side action (`TIMED_OUT`, metric and Home invalidation) commits even when the requested action is then rejected, for example a requester retry during the cooldown or an ineligible inactivity claim: the service returns a typed rejection and the endpoint maps it to the same `409` code after commit. A rejected action never settles a live request, and the cooldown remains anchored to `expiresAt` however late the settlement is processed.
 
 Text and audio chat messages are both conversational messages for lifecycle purposes. Under the chat lock and after the idempotent replay check, a new message reads the authoritative clock, resolves already-due terminal outcomes (committing them and returning a typed rejection mapped to an HTTP conflict after commit), then validates the write itself (join requirement, decision-only, pending mutual cancellation, audio policy, reply target). Only if every check passes does it time out or cancel the pending mutual-completion request, cancel a live partner-inactivity claim and update conversational activity. The audio preflight stays side-effect free; when it reports a deadline conflict, the audio endpoint commits the due outcome in a separate short locked transaction without uploading, then returns the conflict. Idempotent TEXT or AUDIO replay for an already-persisted `(chat, sender, clientMessageId)` returns the canonical message before ordinary mutable eligibility checks only when the semantic payload matches, including message type and direct reply target. TEXT equality uses normalized content plus direct target; AUDIO equality uses accepted audio SHA-256 plus direct target. Reusing the key with a different semantic payload returns `CHAT_MESSAGE_IDEMPOTENCY_CONFLICT`, while an exact replay can be retried after the chat later becomes terminal without reapplying activity side effects.
 

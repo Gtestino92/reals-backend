@@ -372,6 +372,16 @@ Hosted measurement in DEV is developer-owned.
    `expiresAt <= T`, expect `TIMED_OUT`.
 6. HEART at a due deadline: react after a deadline has passed without running
    the job. Expect a `409` and no persisted lifecycle change.
+7. Cooldown retry: let your own mutual-completion request expire without
+   running the job, then request completion again within 60s. Expect `409
+   SECOND_CHAT_COMPLETION_REQUEST_COOLDOWN`. The request must already be
+   `TIMED_OUT`, both Homes refreshed, and `mutualCompletionCooldownUntil` must
+   equal `expiresAt + 60s`.
+8. First Chat exit after inactivity: wait past `inactivityExpiresAt` (jobs not
+   run), then try unilateral cancellation or answering a pending mutual
+   cancellation. Expect `409 CHAT_ABANDONED`, with the chat still `ACTIVE` until
+   the job or the next message records `ABANDONED`. Safety cancellation in the
+   same state succeeds as `SAFETY_REPORT`.
 
 Responsiveness measurement for an expired mutual-completion request (or any
 deadline), recorded per run:
