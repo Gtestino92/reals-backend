@@ -204,15 +204,16 @@ Non-sensitive runtime configuration:
 | `USER_RELIABILITY_MATCHMAKING_MAX_MODIFIER` | no | Maximum absolute reliability modifier applied after compatibility scoring in `LEGACY_EARLY_ACCEPT` mode when reliability is enabled. Defaults to `0.05`. |
 | `SCHEDULER_MATCHMAKING_JOB_FIXED_DELAY` | no | Dev/prod cadence in milliseconds for queued-user matchmaking. Defaults to `15000`. |
 | `SCHEDULER_MATCHMAKING_JOB_MAX_PAIRS_PER_RUN` | no | Dev/prod upper bound for pairs processed per matchmaking run. Defaults to `10`. |
-| `SCHEDULER_CHAT_TIMEOUT_JOB_FIXED_DELAY` | no | Cadence in milliseconds for first-chat absolute timeout expiration. Defaults to `30000` in Dev and `60000` in prod. |
-| `SCHEDULER_SECOND_CHAT_LIFECYCLE_JOB_FIXED_DELAY` | no | Cadence in milliseconds for no-show, conversation requests, inactivity, absolute timeout and read-only cleanup. Defaults to `30000` in Dev and `120000` in prod. |
+| `SCHEDULER_CHAT_TIMEOUT_JOB_FIXED_DELAY` | no | Cadence in milliseconds for first-chat absolute timeout expiration. Defaults to `15000` in Dev and prod (minimum ShedLock hold `PT10S`). |
+| `SCHEDULER_SECOND_CHAT_DEADLINE_JOB_FIXED_DELAY` | no | Cadence in milliseconds for the second-chat deadline lane (ShedLock `SecondChatDeadlineJob`): expired no-show claims, hard-cutoff no-shows, expired mutual-completion requests, expired partner-inactivity claims, initial silence, automatic inactivity and active absolute timeout. Defaults to `10000` in Dev and prod (minimum ShedLock hold `PT5S`). |
+| `SCHEDULER_SECOND_CHAT_LIFECYCLE_JOB_FIXED_DELAY` | no | Cadence in milliseconds for the second-chat retention lane only (ShedLock `SecondChatLifecycleJob`): confirmed windows that expired without a chat, `AVAILABLE` chat timeout and read-only retention cleanup. Defaults to `30000` in Dev and `120000` in prod. Before B1 this variable also controlled the user-visible deadlines; those now use `SCHEDULER_SECOND_CHAT_DEADLINE_JOB_FIXED_DELAY`. |
 | `SCHEDULER_SECOND_CHAT_REMINDER_JOB_FIXED_DELAY` | no | Dev/prod cadence in milliseconds for `SecondChatReminderNotificationJob`. Defaults to `60000`, which gives a 1-minute reminder pickup window. |
 | `SCHEDULER_SECOND_CHAT_START_NOTIFICATION_JOB_FIXED_DELAY` | no | Dev/prod cadence in milliseconds for `SecondChatStartNotificationJob`. Defaults to `60000` in Dev and `240000` in prod, inside the five-minute start-notification delivery window. Must remain lower than `NOTIFICATIONS_SECOND_CHAT_START_LATEST_SEND_AFTER_START_MINUTES * 60000`. |
 | `SCHEDULER_SECOND_CHAT_START_NOTIFICATION_JOB_BATCH_SIZE` | no | Dev/prod bounded batch size for `SecondChatStartNotificationJob`. Defaults to `100`. |
 | `SCHEDULER_VISUAL_REVIEW_REMINDER_JOB_FIXED_DELAY` | no | Dev/prod cadence in milliseconds for `VisualReviewReminderNotificationJob`. Defaults to `1800000`, so due visual-review reminders are picked up about every 30 minutes. |
 | `SCHEDULER_MATCH_EXPIRATION_JOB_FIXED_DELAY` | no | Dev/prod cadence in milliseconds for stale match expiration fallback. Defaults to `300000`. |
 | `SCHEDULER_MATCH_EXPIRATION_JOB_MAX_CHAT_DURATION` | no | Dev/prod ISO-8601 duration for first-chat match expiration fallback. Defaults to `PT20M`. |
-| `SCHEDULER_INACTIVITY_CHECK_JOB_FIXED_DELAY` | no | Cadence in milliseconds for inactivity abandonment checks. Defaults to `30000` in Dev and `60000` in prod. |
+| `SCHEDULER_INACTIVITY_CHECK_JOB_FIXED_DELAY` | no | Cadence in milliseconds for first-chat inactivity abandonment checks. Defaults to `15000` in Dev and prod (minimum ShedLock hold `PT10S`). |
 | `SCHEDULER_INACTIVITY_CHECK_JOB_INACTIVITY_THRESHOLD_MINUTES` | no | Legacy fallback for first-chat inactivity threshold. Prefer `CHAT_FIRST_CHAT_INACTIVITY_THRESHOLD_MINUTES`. |
 | `SCHEDULER_PENALTY_EXPIRATION_JOB_FIXED_DELAY` | no | Cadence in milliseconds for normalizing expired temporary account-ban rows. Defaults to `60000` in Dev and `600000` in prod. |
 | `SCHEDULER_USER_RELIABILITY_CLEANUP_JOB_FIXED_DELAY` | no | Dev/prod cadence in milliseconds for deleting expired reliability events. Defaults to `3600000`. |
@@ -489,10 +490,11 @@ Dev and prod use the following fixed-delay defaults. Values are in milliseconds.
 | `SchedulingActivationJob` | 15000 | 21600000 | Make scheduling actionable shortly after the deferred availability time. |
 | `SecondChatReminderNotificationJob` | 60000 | 60000 | Pick up second-chat reminders within a 1-minute window. |
 | `VisualReviewReminderNotificationJob` | 1800000 | 1800000 | Pick up persisted visual-review reminder eligibility about every 30 minutes. |
-| `ChatTimeoutJob` | 30000 | 60000 | Expire timed-out first chats without leaving users stuck. |
-| `SecondChatLifecycleJob` | 30000 | 120000 | Process expired no-show claims, resolve hard-cutoff no-shows, expire inactive scheduled windows, expire active second chats and close read-only chats. |
+| `ChatTimeoutJob` | 15000 | 15000 | Expire timed-out first chats without leaving users stuck. |
+| `SecondChatLifecycleJob.runDeadlines` (`SecondChatDeadlineJob`) | 10000 | 10000 | User-visible second-chat deadlines: expired no-show claims, hard-cutoff no-shows, expired mutual-completion requests, expired inactivity claims, initial silence, automatic inactivity and active absolute timeout. |
+| `SecondChatLifecycleJob.run` (`SecondChatLifecycleJob`) | 30000 | 120000 | Retention lane: expire scheduled windows that never produced a chat, close timed-out `AVAILABLE` chats and close read-only chats after retention. |
 | `SecondChatStartNotificationJob` | 60000 | 240000 | Scan for recently started second chats within the existing delivery window. |
-| `InactivityCheckJob` | 30000 | 60000 | The default inactivity threshold is five minutes. Abandon inactive first chats before the absolute timeout when no messages are sent. |
+| `InactivityCheckJob` | 15000 | 15000 | The default inactivity threshold is five minutes. Abandon inactive first chats before the absolute timeout when no messages are sent. |
 | `MatchExpirationJob` | 300000 | 300000 | The fallback for first chats is `PT20M`. Safety net for stale matches that did not progress after first-chat timeout handling. |
 | `VisualPhaseExpirationJob` | 60000 | 300000 | Expire visual reviews whose deadline passed. |
 | `PenaltyExpirationJob` | 60000 | 600000 | Normalize expired temporary account-ban rows to inactive; access expiry is authoritative at `now >= expiresAt` even before this job runs. |
@@ -500,6 +502,38 @@ Dev and prod use the following fixed-delay defaults. Values are in milliseconds.
 | `SchedulingNegotiationTimeoutJob` | 60000 | 900000 | Close scheduling negotiations after their deadline. |
 | `AccountDeletionFinalizationJob` | 3600000 | 3600000 | Finalize deleted accounts after the recovery window. |
 | `MediaCleanupJob` | 300000 | 300000 | Retry durable profile-photo object cleanup tasks. |
+
+### Lifecycle deadline lanes (B1)
+
+Request paths already resolve any due lifecycle outcome under the authoritative
+lock before applying an action, and status endpoints already suppress actions
+whose deadline passed, so scheduler cadence only bounds how long a due outcome
+stays unpersisted when nobody acts. The persisted delay is at most one fixed
+delay plus the run time (`reals.lifecycle.deadline.lag` measures it):
+
+| Transition | Before (Dev / prod) | After (Dev / prod) |
+| --- | --- | --- |
+| Second-chat deadlines (no-show, requests, silence, inactivity, absolute timeout) | ~30s / ~120s | ~10s / ~10s |
+| First-chat absolute timeout | ~30s / ~60s | ~15s / ~15s |
+| First-chat inactivity | ~30s / ~60s | ~15s / ~15s |
+
+These are configuration bounds, not measured production results. Spring runs all
+jobs on one scheduler thread, so a long job can delay the next one; the lag
+timer exposes that.
+
+Estimated idle database cost: one deadline-lane run issues seven indexed
+candidate `SELECT ... LIMIT batch-size + 1` statements plus the ShedLock update,
+so every 10s it adds roughly 0.8-0.9 statements/s per environment (previously
+about 0.1/s in prod for these candidates). The two first-chat jobs add roughly
+0.3 statements/s together. Work per run stays bounded: each candidate type
+processes at most `scheduler.second-chat-lifecycle-job.batch-size` rows (100 by
+default) in its own transaction, and `reals.scheduler.job.backlog_remaining`
+reports when a type had more due rows. There are no per-chat timers. Cadences
+are configurable per lane and the minimum ShedLock hold stays below each
+fixed delay.
+
+`docs/lifecycle-diagnostics.sql` holds manual read-only queries for due backlog
+and connection locks that outlived their lifecycle. It is not a repair job.
 
 These defaults are intentionally more frequent for user-visible bottlenecks and
 less frequent for hour/day-scale cleanup. Local profiles keep
@@ -875,7 +909,20 @@ Current custom application meters:
   `result=processed|succeeded|skipped|failed`.
 - `reals.scheduler.job.backlog_remaining`: gauge set to `1` when a bounded
   scheduler run fetched more eligible work than it processed and `0` otherwise.
-  Tags: `job=<bounded job class name>`.
+  Tags: `job=<bounded job class name>`. The second-chat lanes report as
+  `job=SecondChatDeadlineJob` and `job=SecondChatLifecycleJob`.
+- `reals.lifecycle.deadline.lag`: timer (seconds) from an authoritative
+  lifecycle deadline to the committed transition decision, floored at zero.
+  Recorded once per applied transition after commit (rolled-back attempts are not
+  counted). Tags: `transition=first_chat_absolute_timeout|first_chat_inactivity|
+  second_chat_no_show_claim|second_chat_hard_cutoff_no_show|
+  second_chat_mutual_completion_timeout|second_chat_partner_inactivity_claim|
+  second_chat_automatic_inactivity|second_chat_initial_silence|
+  second_chat_absolute_timeout`, `trigger=scheduler|request`. Cardinality is
+  bounded at 18 series. Scheduler-trigger lag approximates scheduler
+  responsiveness; request-trigger lag shows how long after the deadline a
+  participant acted first. Use it to validate cadence changes. It is not
+  a per-user diagnostic.
 - `reals.matchmaking.run.limit_exhausted`: gauge set by `MatchmakingJob` to `1`
   when the latest instrumented `MatchmakingProcessorService` invocation consumed
   all configured `scheduler.matchmaking-job.max-pairs-per-run` attempts and `0`

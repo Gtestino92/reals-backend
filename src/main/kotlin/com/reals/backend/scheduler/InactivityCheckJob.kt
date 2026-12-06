@@ -5,6 +5,7 @@ import com.reals.backend.domain.ChatEndReason
 import com.reals.backend.domain.ChatStatus
 import com.reals.backend.service.ChatAccessService
 import com.reals.backend.service.ChatLifecycleService
+import com.reals.backend.service.LifecycleTransitionTrigger
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -29,7 +30,11 @@ class InactivityCheckJob(
         fixedDelayString =
             "\${scheduler.inactivity-check-job.fixed-delay}"
     )
-    @SchedulerLock(name = "InactivityCheckJob", lockAtLeastFor = "PT15s", lockAtMostFor = "PT5M")
+    @SchedulerLock(
+        name = "InactivityCheckJob",
+        lockAtLeastFor = "\${scheduler.inactivity-check-job.lock-at-least-for:PT15S}",
+        lockAtMostFor = "PT5M"
+    )
     fun run() {
         processInactiveChats()
     }
@@ -59,7 +64,8 @@ class InactivityCheckJob(
                 val changed = chatLifecycleService.endChat(
                     chatId = chat.id,
                     finalStatus = ChatStatus.ABANDONED,
-                    endedReason = ChatEndReason.INACTIVITY_TIMEOUT
+                    endedReason = ChatEndReason.INACTIVITY_TIMEOUT,
+                    trigger = LifecycleTransitionTrigger.SCHEDULER
                 )
                 if (changed) {
                     succeeded += 1

@@ -509,7 +509,8 @@ are rejected. Once both participants have joined, mutual completion can be
 requested after 10 minutes only if each participant has sent a message. Accepted
 completion sets `FINISHED / SECOND_CHAT_MUTUAL_COMPLETION`; rejection, timeout
 and new-message cancellation keep the chat active and start a one-minute
-cooldown for the requester.
+cooldown for the requester. A timeout's cooldown starts at the request's
+`expiresAt`, and an expired request never blocks messages or other actions.
 
 Partner inactivity is based on `lastMessageAt`, `lastMessageSenderId` and
 `conversationStartedAt`. A participant may send a waiting message before the

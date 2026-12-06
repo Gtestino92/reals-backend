@@ -35,15 +35,12 @@ class ChatLifecycleService(
     private val connectionService: ConnectionService,
     private val firstChatDecisionPolicyService: FirstChatDecisionPolicyService,
     private val auditEventService: AuditEventService,
-    private val homeStateInvalidationService: HomeStateInvalidationService,
     private val userReliabilityScoreService: UserReliabilityScoreService,
     private val eventPublisher: ApplicationEventPublisher,
+    private val lifecycleTransitionMetrics: LifecycleTransitionMetrics,
 
     @param:Value("\${chat.second-chat.duration-minutes:2880}")
     private val secondChatDurationMinutes: Long,
-
-    @param:Value("\${chat.second-chat.read-only-retention-minutes:1440}")
-    private val secondChatReadOnlyRetentionMinutes: Long,
 
     @param:Value("\${chat.first-chat.inactivity-threshold-minutes:5}")
     private val firstChatInactivityThresholdMinutes: Long
@@ -66,6 +63,23 @@ class ChatLifecycleService(
         chatId: UUID,
         finalStatus: ChatStatus,
         endedReason: ChatEndReason
+    ): Boolean =
+        endChat(
+            chatId = chatId,
+            finalStatus = finalStatus,
+            endedReason = endedReason,
+            trigger = LifecycleTransitionTrigger.REQUEST
+        )
+
+    /**
+     * Applies a first-chat automatic terminal outcome. [trigger] only labels the deadline-lag
+     * metric; request-triggered calls that roll back never publish it.
+     */
+    fun endChat(
+        chatId: UUID,
+        finalStatus: ChatStatus,
+        endedReason: ChatEndReason,
+        trigger: LifecycleTransitionTrigger
     ): Boolean {
         require(finalStatus == ChatStatus.EXPIRED || finalStatus == ChatStatus.ABANDONED) {
             "endChat only accepts EXPIRED or ABANDONED, got $finalStatus"
@@ -89,14 +103,30 @@ class ChatLifecycleService(
             return false
         }
 
+        val deadline =
+            if (finalStatus == ChatStatus.EXPIRED) chat.timeoutAt else inactivityExpiresAt(chat)
+        val endedAt = OffsetDateTime.now()
         chat.status = finalStatus
-        chat.endedAt = OffsetDateTime.now()
+        chat.endedAt = endedAt
         chat.endedReason = endedReason
         chatRepository.save(chat)
         recordChatEnded(chat)
 
         when (chat.chatType) {
             ChatType.FIRST_CHAT -> {
+                deadline?.let {
+                    lifecycleTransitionMetrics.recordDeadlineTransition(
+                        transition =
+                            if (finalStatus == ChatStatus.EXPIRED) {
+                                LifecycleDeadlineTransition.FIRST_CHAT_ABSOLUTE_TIMEOUT
+                            } else {
+                                LifecycleDeadlineTransition.FIRST_CHAT_INACTIVITY
+                            },
+                        trigger = trigger,
+                        deadline = it,
+                        decidedAt = endedAt
+                    )
+                }
                 recordFirstChatExpirationReliability(chat)
                 publishFirstChatTerminated(chat)
                 matchService.expireMatch(chat.matchId)
@@ -242,36 +272,6 @@ class ChatLifecycleService(
         recordChatEnded(chat)
 
         chat.connectionId?.let { connectionService.closeConnection(it) }
-
-        return true
-    }
-
-    fun expireSecondChatToReadOnly(chatId: UUID): Boolean {
-        val chat = findByIdForUpdateOrThrow(chatId)
-
-        if (chat.chatType != ChatType.SECOND_CHAT || chat.status != ChatStatus.ACTIVE) {
-            return false
-        }
-
-        val now = OffsetDateTime.now()
-        if (chat.timeoutAt.isAfter(now)) {
-            return false
-        }
-
-        chat.status = ChatStatus.EXPIRED
-        chat.endedAt = now
-        chat.endedReason = ChatEndReason.ABSOLUTE_TIMEOUT
-        chat.readOnlyUntil = now.plusMinutes(secondChatReadOnlyRetentionMinutes)
-        chatRepository.save(chat)
-        chat.connectionId?.let { connectionId ->
-            val connection = connectionService.findByIdOrThrow(connectionId)
-            connectionService.releaseEngagement(connectionId)
-            homeStateInvalidationService.bumpBoth(
-                userAId = connection.userAId,
-                userBId = connection.userBId,
-                reason = "second_chat_read_only"
-            )
-        }
 
         return true
     }

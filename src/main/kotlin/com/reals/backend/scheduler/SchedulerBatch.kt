@@ -26,11 +26,11 @@ internal fun Logger.logBatchComplete(
     fetched: Int,
     backlogRemaining: Boolean
 ) {
-    info(
-        "{} - batch complete batchSize={} fetched={} backlogRemaining={}",
-        jobName,
-        batchSize,
-        fetched,
-        backlogRemaining
-    )
+    val message = "{} - batch complete batchSize={} fetched={} backlogRemaining={}"
+    // Idle runs log at DEBUG, matching logJobSummary, so short cadences do not flood INFO logs.
+    if (fetched == 0 && !backlogRemaining) {
+        debug(message, jobName, batchSize, fetched, backlogRemaining)
+    } else {
+        info(message, jobName, batchSize, fetched, backlogRemaining)
+    }
 }

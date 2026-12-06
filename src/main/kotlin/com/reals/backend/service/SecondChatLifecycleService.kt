@@ -46,6 +46,7 @@ class SecondChatLifecycleService(
     private val userReliabilityScoreService: UserReliabilityScoreService,
     private val auditEventService: AuditEventService,
     private val homeStateInvalidationService: HomeStateInvalidationService,
+    private val lifecycleTransitionMetrics: LifecycleTransitionMetrics,
 
     @param:Value("\${chat.second-chat.duration-minutes:120}")
     private val secondChatDurationMinutes: Long,
@@ -118,7 +119,7 @@ class SecondChatLifecycleService(
         val myParticipation = participations.byUser(userId)
 
         if (!now.isBefore(entryClosesAt)) {
-            resolveHardCutoffNoShowLocked(context = context, now = now)
+            resolveHardCutoffNoShowLocked(context = context, now = now, trigger = LifecycleTransitionTrigger.REQUEST)
             if (myParticipation.hasJoined()) {
                 return SecondChatJoinResult.Joined(
                     buildStatusView(context.connection, context.confirmedDateTime, userId, now)
@@ -152,7 +153,7 @@ class SecondChatLifecycleService(
 
         val pendingClaim = findPendingNoShowClaimForUpdate(connectionId)
         if (pendingClaim != null && !pendingClaim.expiresAt.isAfter(now)) {
-            resolveExpiredNoShowClaimLocked(context.connection, pendingClaim, now)
+            resolveExpiredNoShowClaimLocked(context.connection, pendingClaim, now, LifecycleTransitionTrigger.REQUEST)
             if (pendingClaim.responderUserId == userId) {
                 return SecondChatJoinResult.Rejected(
                     code = DomainErrorCode.SECOND_CHAT_ALREADY_RESOLVED,
@@ -256,7 +257,7 @@ class SecondChatLifecycleService(
 
         if (pending != null) {
             if (!pending.expiresAt.isAfter(now)) {
-                resolveExpiredNoShowClaimLocked(context.connection, pending, now)
+                resolveExpiredNoShowClaimLocked(context.connection, pending, now, LifecycleTransitionTrigger.REQUEST)
                 return SecondChatNoShowClaimResult(
                     view = buildStatusView(context.connection, scheduledAt, requesterUserId, now),
                     created = false
@@ -330,16 +331,10 @@ class SecondChatLifecycleService(
         requestId: UUID,
         now: OffsetDateTime = OffsetDateTime.now()
     ): Boolean {
-        val snapshot = resolutionRequestRepository.findById(requestId).orElse(null) ?: return false
-        if (
-            snapshot.type != SecondChatResolutionRequestType.PARTNER_NO_SHOW ||
-            snapshot.status != SecondChatResolutionRequestStatus.PENDING ||
-            snapshot.expiresAt.isAfter(now)
-        ) {
-            return false
-        }
-
-        val connection = connectionRepository.findByIdForUpdate(snapshot.connectionId) ?: return false
+        // Only the routing key is read before the Connection lock: loading the entity unlocked would
+        // conflict with the locked re-read when a concurrent join already resolved the claim.
+        val connectionId = resolutionRequestRepository.findConnectionIdById(requestId) ?: return false
+        val connection = connectionRepository.findByIdForUpdate(connectionId) ?: return false
         val request = resolutionRequestRepository.findByIdForUpdate(requestId) ?: return false
         if (
             request.type != SecondChatResolutionRequestType.PARTNER_NO_SHOW ||
@@ -349,7 +344,7 @@ class SecondChatLifecycleService(
             return false
         }
 
-        return resolveExpiredNoShowClaimLocked(connection, request, now)
+        return resolveExpiredNoShowClaimLocked(connection, request, now, LifecycleTransitionTrigger.SCHEDULER)
     }
 
     fun findHardCutoffNoShowConnectionIds(
@@ -380,12 +375,13 @@ class SecondChatLifecycleService(
         if (now.isBefore(entryClosesAt)) {
             return false
         }
-        return resolveHardCutoffNoShowLocked(context, now)
+        return resolveHardCutoffNoShowLocked(context, now, LifecycleTransitionTrigger.SCHEDULER)
     }
 
     private fun resolveHardCutoffNoShowLocked(
         context: ConfirmedSecondChatContext,
-        now: OffsetDateTime
+        now: OffsetDateTime,
+        trigger: LifecycleTransitionTrigger
     ): Boolean {
         val participations = ensureParticipationsForUpdate(context.connection)
         if (participations.none { it.attendanceStatus == SecondChatAttendanceStatus.PENDING }) {
@@ -411,6 +407,12 @@ class SecondChatLifecycleService(
         } else {
             terminateForNoShow(context.connection, now)
         }
+        lifecycleTransitionMetrics.recordDeadlineTransition(
+            transition = LifecycleDeadlineTransition.SECOND_CHAT_HARD_CUTOFF_NO_SHOW,
+            trigger = trigger,
+            deadline = context.confirmedDateTime.plusMinutes(entryWindowMinutes),
+            decidedAt = now
+        )
 
         return true
     }
@@ -632,7 +634,8 @@ class SecondChatLifecycleService(
     private fun resolveExpiredNoShowClaimLocked(
         connection: Connection,
         request: SecondChatResolutionRequest,
-        now: OffsetDateTime
+        now: OffsetDateTime,
+        trigger: LifecycleTransitionTrigger
     ): Boolean {
         if (
             request.type != SecondChatResolutionRequestType.PARTNER_NO_SHOW ||
@@ -668,6 +671,12 @@ class SecondChatLifecycleService(
         request.resolvedAt = now
         resolutionRequestRepository.save(request)
         terminateForNoShow(connection, now)
+        lifecycleTransitionMetrics.recordDeadlineTransition(
+            transition = LifecycleDeadlineTransition.SECOND_CHAT_NO_SHOW_CLAIM,
+            trigger = trigger,
+            deadline = request.expiresAt,
+            decidedAt = now
+        )
 
         return true
     }

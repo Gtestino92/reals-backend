@@ -71,6 +71,8 @@ scheduler:
   second-chat-lifecycle-job:
     fixed-delay: 3600000
     batch-size: 2
+  second-chat-deadline-job:
+    fixed-delay: 3600000
   visual-review-reminder-job:
     fixed-delay: 1800000
   matchmaking-availability-notification-job:

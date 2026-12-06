@@ -138,7 +138,7 @@ Known scheduler jobs:
 - `PenaltyExpirationJob`
 - `UserReliabilityEventCleanupJob`
 - `SchedulingNegotiationTimeoutJob`
-- `SecondChatLifecycleJob`
+- `SecondChatLifecycleJob` (two lanes: `SecondChatDeadlineJob` deadlines and `SecondChatLifecycleJob` retention)
 - `SecondChatReminderNotificationJob`
 - `VisualReviewReminderNotificationJob`
 - `VisualPhaseExpirationJob`
@@ -230,7 +230,7 @@ engagement-capacity checks remain independent.
 for SQL distance filtering. PostGIS, spatial indexes driven by real query
 plans, canonical pair identity and derived eligibility state remain deferred.
 
-`SecondChatLifecycleJob` owns second-chat lifecycle cleanup after scheduling confirmation. In deterministic bounded batches it resolves no-show claims and hard entry cutoff first, then conversation-phase requests, initial silence, automatic partner inactivity, neutral absolute timeout and read-only cleanup. Request-triggered terminal transitions return typed rejected results from the transaction and map to HTTP conflicts after commit, avoiding rollback of committed lifecycle outcomes. Already-due initial silence or partner inactivity is evaluated before a mutual-completion decision, so a late acceptance cannot override an inactivity terminal outcome.
+`SecondChatLifecycleJob` owns second-chat lifecycle cleanup after scheduling confirmation in two independently locked lanes. The deadline lane (`runDeadlines`, ShedLock `SecondChatDeadlineJob`, 10s) resolves, in deterministic bounded batches, no-show claims and hard entry cutoff first, then conversation-phase requests, initial silence, automatic partner inactivity and neutral absolute timeout. The retention lane (`run`, ShedLock `SecondChatLifecycleJob`) handles expired windows without a chat, `AVAILABLE` timeout and read-only cleanup. Every conversation candidate is revalidated under the Chat lock and resolved through one earliest-deadline precedence helper, so scheduler order does not decide the terminal outcome. Scheduler processors read only the request's routing key before taking the aggregate lock and load the request row locked, so a concurrent request-side resolution makes the candidate a no-op instead of a stale-version failure. Request-triggered terminal transitions return typed rejected results from the transaction and map to HTTP conflicts after commit, avoiding rollback of committed lifecycle outcomes. Already-due initial silence or partner inactivity is evaluated before a mutual-completion decision, so a late acceptance cannot override an inactivity terminal outcome.
 
 `SecondChatReminderNotificationJob` sends privacy-safe external push reminders
 before a confirmed second-chat `confirmedDateTime` while the connection is still

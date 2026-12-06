@@ -137,7 +137,7 @@ class EngagementCapacityAdmissionIntegrationTest : BaseIT() {
         saveLocks(setup.userAId, EngagementType.MATCH, 1)
         assertFalse(matchmakingAvailabilityService.availabilityForUserNotInQueue(setup.userAId).canSearch)
         chatRepository.updateTimeoutAt(setup.secondChatId, OffsetDateTime.now().minusSeconds(1))
-        assertTrue(chatLifecycleService.expireSecondChatToReadOnly(setup.secondChatId))
+        assertTrue(secondChatConversationLifecycleService.processAbsoluteTimeout(setup.secondChatId))
         assertTrue(matchmakingAvailabilityService.availabilityForUserNotInQueue(setup.userAId).canSearch)
         chatRepository.updateReadOnlyUntil(setup.secondChatId, OffsetDateTime.now().minusSeconds(1))
         assertTrue(chatLifecycleService.closeExpiredReadOnlySecondChat(setup.secondChatId))

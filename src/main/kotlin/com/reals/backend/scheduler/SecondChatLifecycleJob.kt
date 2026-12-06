@@ -13,10 +13,20 @@ import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
 /**
- * Owns second-chat lifecycle transitions after scheduling confirmation:
- * expired no-show claims, hard-cutoff no-show resolution, expired scheduled
- * windows without a chat, AVAILABLE chat timeout, ACTIVE absolute timeout, then
- * read-only retention cleanup.
+ * Owns second-chat lifecycle transitions after scheduling confirmation in two lanes:
+ *
+ * - Deadline lane ([runDeadlines], ShedLock `SecondChatDeadlineJob`): user-visible deadlines
+ *   that end or change an interaction a participant may be looking at. In order: expired
+ *   no-show claims, hard-cutoff no-shows, expired mutual-completion requests, expired partner
+ *   inactivity claims, initial silence, automatic partner inactivity and ACTIVE absolute
+ *   timeout. It runs on a short cadence.
+ * - Retention lane ([run], ShedLock `SecondChatLifecycleJob`): backstops and cleanup measured in
+ *   hours: confirmed windows that expired without a chat, AVAILABLE chat timeout and read-only
+ *   retention cleanup. It keeps the slower cadence.
+ *
+ * Both lanes fetch bounded, deterministically ordered candidates (`batch-size + 1` to detect
+ * backlog) and revalidate every candidate under its aggregate lock in its own transaction, so
+ * stale candidates, repeated runs and other application instances are no-ops.
  */
 @Component
 class SecondChatLifecycleJob(
@@ -35,345 +45,198 @@ class SecondChatLifecycleJob(
 
     private val log = LoggerFactory.getLogger(javaClass)
 
+    @Scheduled(fixedDelayString = "\${scheduler.second-chat-deadline-job.fixed-delay}")
+    @SchedulerLock(
+        name = DEADLINE_JOB_NAME,
+        lockAtLeastFor = "\${scheduler.second-chat-deadline-job.lock-at-least-for:PT5S}",
+        lockAtMostFor = "PT5M"
+    )
+    fun runDeadlines() {
+        processSecondChatDeadlines()
+    }
+
     @Scheduled(fixedDelayString = "\${scheduler.second-chat-lifecycle-job.fixed-delay}")
     @SchedulerLock(
-        name = "SecondChatLifecycleJob",
+        name = RETENTION_JOB_NAME,
         lockAtLeastFor = "PT30S",
         lockAtMostFor = "PT5M"
     )
     fun run() {
-        processSecondChatLifecycle()
+        processSecondChatRetention()
     }
 
+    /** Local/hosted dev tooling: one deterministic pass of both lanes, deadlines first. */
     fun runNowForDev() {
         processSecondChatLifecycle()
     }
 
     internal fun processSecondChatLifecycle(): JobRunSummary {
+        val deadlines = processSecondChatDeadlines()
+        val retention = processSecondChatRetention()
+        return JobRunSummary(
+            processed = deadlines.processed + retention.processed,
+            succeeded = deadlines.succeeded + retention.succeeded,
+            skipped = deadlines.skipped + retention.skipped,
+            failed = deadlines.failed + retention.failed
+        )
+    }
+
+    internal fun processSecondChatDeadlines(): JobRunSummary {
         require(batchSize > 0) { "scheduler.second-chat-lifecycle-job.batch-size must be positive" }
         val startedAt = System.nanoTime()
         val now = OffsetDateTime.now()
+        val lane = LaneRun(DEADLINE_JOB_NAME)
 
-        val expiredNoShowClaims =
-            boundedSchedulerBatch(
-                fetchedCandidates = secondChatLifecycleService.findExpiredPendingNoShowClaimIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-        val hardCutoffNoShows =
-            boundedSchedulerBatch(
-                fetchedCandidates = secondChatLifecycleService.findHardCutoffNoShowConnectionIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-        val expiredMutualCompletionRequests =
-            boundedSchedulerBatch(
-                fetchedCandidates = secondChatConversationLifecycleService.findExpiredMutualCompletionRequestIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-        val expiredPartnerInactivityClaims =
-            boundedSchedulerBatch(
-                fetchedCandidates = secondChatConversationLifecycleService.findExpiredPartnerInactivityClaimIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-        val initialSilenceDue =
-            boundedSchedulerBatch(
-                fetchedCandidates = secondChatConversationLifecycleService.findInitialSilenceDueChatIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-        val automaticInactivityDue =
-            boundedSchedulerBatch(
-                fetchedCandidates = secondChatConversationLifecycleService.findAutomaticInactivityDueChatIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-        val expiredScheduledWithoutChat =
-            boundedSchedulerBatch(
-                fetchedCandidates =
-                    negotiationRepository.findExpiredConfirmedScheduledNegotiationConnectionIdsWithoutSecondChat(
-                        expiresBefore = now.minusMinutes(secondChatDurationMinutes),
-                        pageable = PageRequest.of(0, batchSize + 1)
-                    ),
-                batchSize = batchSize
-            )
-        val timedOutAvailable =
-            boundedSchedulerBatch(
-                fetchedCandidates = chatLifecycleService.findTimedOutAvailableSecondChatIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-        val timedOutActive =
-            boundedSchedulerBatch(
-                fetchedCandidates = chatLifecycleService.findTimedOutActiveSecondChatIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-        val expiredReadOnly =
-            boundedSchedulerBatch(
-                fetchedCandidates = chatLifecycleService.findExpiredReadOnlySecondChatIds(
-                    now = now,
-                    limit = batchSize + 1
-                ),
-                batchSize = batchSize
-            )
-
-        var succeeded = 0
-        var skipped = 0
-        var failed = 0
-
-        expiredNoShowClaims.items.forEach { requestId ->
-            try {
-                if (secondChatLifecycleService.processExpiredNoShowClaim(requestId, now)) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to process expired no-show claim request={}",
-                    requestId,
-                    ex
-                )
-            }
+        val expiredNoShowClaims = lane.fetch {
+            secondChatLifecycleService.findExpiredPendingNoShowClaimIds(now = now, limit = it)
+        }
+        val hardCutoffNoShows = lane.fetch {
+            secondChatLifecycleService.findHardCutoffNoShowConnectionIds(now = now, limit = it)
+        }
+        val expiredMutualCompletionRequests = lane.fetch {
+            secondChatConversationLifecycleService.findExpiredMutualCompletionRequestIds(now = now, limit = it)
+        }
+        val expiredPartnerInactivityClaims = lane.fetch {
+            secondChatConversationLifecycleService.findExpiredPartnerInactivityClaimIds(now = now, limit = it)
+        }
+        val initialSilenceDue = lane.fetch {
+            secondChatConversationLifecycleService.findInitialSilenceDueChatIds(now = now, limit = it)
+        }
+        val automaticInactivityDue = lane.fetch {
+            secondChatConversationLifecycleService.findAutomaticInactivityDueChatIds(now = now, limit = it)
+        }
+        val timedOutActive = lane.fetch {
+            secondChatConversationLifecycleService.findTimedOutActiveChatIds(now = now, limit = it)
         }
 
-        hardCutoffNoShows.items.forEach { connectionId ->
-            try {
-                if (secondChatLifecycleService.resolveHardCutoffNoShow(
+        lane.process(expiredNoShowClaims, "process expired no-show claim request") {
+            secondChatLifecycleService.processExpiredNoShowClaim(it, now)
+        }
+        lane.process(hardCutoffNoShows, "resolve hard-cutoff no-show connection") {
+            secondChatLifecycleService.resolveHardCutoffNoShow(connectionId = it, now = now)
+        }
+        lane.process(expiredMutualCompletionRequests, "process expired mutual completion request") {
+            secondChatConversationLifecycleService.processExpiredMutualCompletionRequest(it, now)
+        }
+        lane.process(expiredPartnerInactivityClaims, "process expired partner inactivity claim") {
+            secondChatConversationLifecycleService.processExpiredPartnerInactivityClaim(it, now)
+        }
+        lane.process(initialSilenceDue, "process initial silence second chat") {
+            secondChatConversationLifecycleService.processInitialSilence(it, now)
+        }
+        lane.process(automaticInactivityDue, "process automatic second-chat inactivity chat") {
+            secondChatConversationLifecycleService.processAutomaticInactivity(it, now)
+        }
+        lane.process(timedOutActive, "expire active second chat to read-only chat") {
+            secondChatConversationLifecycleService.processAbsoluteTimeout(it, now)
+        }
+
+        return lane.complete(startedAt)
+    }
+
+    internal fun processSecondChatRetention(): JobRunSummary {
+        require(batchSize > 0) { "scheduler.second-chat-lifecycle-job.batch-size must be positive" }
+        val startedAt = System.nanoTime()
+        val now = OffsetDateTime.now()
+        val lane = LaneRun(RETENTION_JOB_NAME)
+
+        val expiredScheduledWithoutChat = lane.fetch {
+            negotiationRepository.findExpiredConfirmedScheduledNegotiationConnectionIdsWithoutSecondChat(
+                expiresBefore = now.minusMinutes(secondChatDurationMinutes),
+                pageable = PageRequest.of(0, it)
+            )
+        }
+        val timedOutAvailable = lane.fetch {
+            chatLifecycleService.findTimedOutAvailableSecondChatIds(now = now, limit = it)
+        }
+        val expiredReadOnly = lane.fetch {
+            chatLifecycleService.findExpiredReadOnlySecondChatIds(now = now, limit = it)
+        }
+
+        lane.process(expiredScheduledWithoutChat, "close expired scheduled second-chat window connection") { connectionId ->
+            val confirmedDateTime = negotiationRepository.findByConnectionId(connectionId)?.confirmedDateTime
+            confirmedDateTime != null &&
+                chatLifecycleService.closeExpiredScheduledSecondChatWindow(
                     connectionId = connectionId,
-                    now = now
-                )) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to resolve hard-cutoff no-show connection={}",
-                    connectionId,
-                    ex
+                    confirmedDateTime = confirmedDateTime
                 )
+        }
+        lane.process(timedOutAvailable, "close expired unactivated second chat") {
+            chatLifecycleService.closeExpiredUnactivatedSecondChat(it)
+        }
+        lane.process(expiredReadOnly, "close read-only second chat") {
+            chatLifecycleService.closeExpiredReadOnlySecondChat(it)
+        }
+
+        return lane.complete(startedAt)
+    }
+
+    private inner class LaneRun(
+        private val jobName: String
+    ) {
+        private var processed = 0
+        private var succeeded = 0
+        private var skipped = 0
+        private var failed = 0
+        private var fetched = 0
+        private var backlogRemaining = false
+
+        fun <T> fetch(candidates: (limit: Int) -> List<T>): SchedulerBatch<T> =
+            boundedSchedulerBatch(
+                fetchedCandidates = candidates(batchSize + 1),
+                batchSize = batchSize
+            ).also {
+                fetched += it.fetched
+                backlogRemaining = backlogRemaining || it.backlogRemaining
+            }
+
+        fun <T> process(
+            batch: SchedulerBatch<T>,
+            description: String,
+            transition: (T) -> Boolean
+        ) {
+            batch.items.forEach { candidate ->
+                processed += 1
+                try {
+                    if (transition(candidate)) {
+                        succeeded += 1
+                    } else {
+                        skipped += 1
+                    }
+                } catch (ex: Exception) {
+                    failed += 1
+                    log.error("{} - failed to {}={}", jobName, description, candidate, ex)
+                }
             }
         }
 
-        expiredMutualCompletionRequests.items.forEach { requestId ->
-            try {
-                if (secondChatConversationLifecycleService.processExpiredMutualCompletionRequest(requestId, now)) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to process expired mutual completion request={}",
-                    requestId,
-                    ex
+        fun complete(startedAt: Long): JobRunSummary {
+            val summary =
+                JobRunSummary(
+                    processed = processed,
+                    succeeded = succeeded,
+                    skipped = skipped,
+                    failed = failed
                 )
-            }
-        }
-
-        expiredPartnerInactivityClaims.items.forEach { requestId ->
-            try {
-                if (secondChatConversationLifecycleService.processExpiredPartnerInactivityClaim(requestId, now)) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to process expired partner inactivity claim={}",
-                    requestId,
-                    ex
-                )
-            }
-        }
-
-        initialSilenceDue.items.forEach { chatId ->
-            try {
-                if (secondChatConversationLifecycleService.processInitialSilence(chatId, now)) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to process initial silence second chat={}",
-                    chatId,
-                    ex
-                )
-            }
-        }
-
-        automaticInactivityDue.items.forEach { chatId ->
-            try {
-                if (secondChatConversationLifecycleService.processAutomaticInactivity(chatId, now)) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to process automatic second-chat inactivity chat={}",
-                    chatId,
-                    ex
-                )
-            }
-        }
-
-        expiredScheduledWithoutChat.items.forEach { connectionId ->
-            try {
-                val negotiation = negotiationRepository.findByConnectionId(connectionId)
-                val confirmedDateTime = negotiation?.confirmedDateTime
-                if (
-                    confirmedDateTime != null &&
-                    chatLifecycleService.closeExpiredScheduledSecondChatWindow(
-                        connectionId = connectionId,
-                        confirmedDateTime = confirmedDateTime
-                    )
-                ) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to close expired scheduled second-chat window connection={}",
-                    connectionId,
-                    ex
-                )
-            }
-        }
-
-        timedOutAvailable.items.forEach { chatId ->
-            try {
-                if (chatLifecycleService.closeExpiredUnactivatedSecondChat(chatId)) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to close expired unactivated second chat={}",
-                    chatId,
-                    ex
-                )
-            }
-        }
-
-        timedOutActive.items.forEach { chatId ->
-            try {
-                if (chatLifecycleService.expireSecondChatToReadOnly(chatId)) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to expire second chat to read-only chat={}",
-                    chatId,
-                    ex
-                )
-            }
-        }
-
-        expiredReadOnly.items.forEach { chatId ->
-            try {
-                if (chatLifecycleService.closeExpiredReadOnlySecondChat(chatId)) {
-                    succeeded += 1
-                } else {
-                    skipped += 1
-                }
-            } catch (ex: Exception) {
-                failed += 1
-                log.error(
-                    "SecondChatLifecycleJob - failed to close read-only second chat={}",
-                    chatId,
-                    ex
-                )
-            }
-        }
-
-        val processed =
-            expiredNoShowClaims.items.size +
-                hardCutoffNoShows.items.size +
-                expiredMutualCompletionRequests.items.size +
-                expiredPartnerInactivityClaims.items.size +
-                initialSilenceDue.items.size +
-                automaticInactivityDue.items.size +
-                expiredScheduledWithoutChat.items.size +
-                timedOutAvailable.items.size +
-                timedOutActive.items.size +
-                expiredReadOnly.items.size
-        val fetched =
-            expiredNoShowClaims.fetched +
-                hardCutoffNoShows.fetched +
-                expiredMutualCompletionRequests.fetched +
-                expiredPartnerInactivityClaims.fetched +
-                initialSilenceDue.fetched +
-                automaticInactivityDue.fetched +
-                expiredScheduledWithoutChat.fetched +
-                timedOutAvailable.fetched +
-                timedOutActive.fetched +
-                expiredReadOnly.fetched
-        val backlogRemaining =
-            expiredNoShowClaims.backlogRemaining ||
-                hardCutoffNoShows.backlogRemaining ||
-                expiredMutualCompletionRequests.backlogRemaining ||
-                expiredPartnerInactivityClaims.backlogRemaining ||
-                initialSilenceDue.backlogRemaining ||
-                automaticInactivityDue.backlogRemaining ||
-                expiredScheduledWithoutChat.backlogRemaining ||
-                timedOutAvailable.backlogRemaining ||
-                timedOutActive.backlogRemaining ||
-                expiredReadOnly.backlogRemaining
-        val summary =
-            JobRunSummary(
-                processed = processed,
-                succeeded = succeeded,
-                skipped = skipped,
-                failed = failed
+            log.logBatchComplete(
+                jobName = jobName,
+                batchSize = batchSize,
+                fetched = fetched,
+                backlogRemaining = backlogRemaining
             )
-        log.logBatchComplete(
-            jobName = "SecondChatLifecycleJob",
-            batchSize = batchSize,
-            fetched = fetched,
-            backlogRemaining = backlogRemaining
-        )
-        log.logJobSummary(
-            jobName = "SecondChatLifecycleJob",
-            summary = summary,
-            startedAt = startedAt,
-            schedulerMetrics = schedulerMetrics,
-            backlogRemaining = backlogRemaining
-        )
-        return summary
+            log.logJobSummary(
+                jobName = jobName,
+                summary = summary,
+                startedAt = startedAt,
+                schedulerMetrics = schedulerMetrics,
+                backlogRemaining = backlogRemaining
+            )
+            return summary
+        }
+    }
+
+    companion object {
+        const val DEADLINE_JOB_NAME = "SecondChatDeadlineJob"
+        const val RETENTION_JOB_NAME = "SecondChatLifecycleJob"
     }
 }

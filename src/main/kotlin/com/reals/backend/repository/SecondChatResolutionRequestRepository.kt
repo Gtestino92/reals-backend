@@ -64,6 +64,21 @@ interface SecondChatResolutionRequestRepository : JpaRepository<SecondChatResolu
         @Param("requestId") requestId: UUID
     ): SecondChatResolutionRequest?
 
+    /**
+     * Immutable routing keys read before the aggregate lock. Scheduler processors use these
+     * scalar reads instead of loading the entity, so the later locked read never conflicts with
+     * a stale managed copy when a concurrent request already resolved the row.
+     */
+    @Query("select r.chatId from SecondChatResolutionRequest r where r.id = :requestId")
+    fun findChatIdById(
+        @Param("requestId") requestId: UUID
+    ): UUID?
+
+    @Query("select r.connectionId from SecondChatResolutionRequest r where r.id = :requestId")
+    fun findConnectionIdById(
+        @Param("requestId") requestId: UUID
+    ): UUID?
+
     @Query(
         """
         select r from SecondChatResolutionRequest r
