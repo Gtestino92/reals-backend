@@ -343,6 +343,49 @@ Expected frontend behavior:
 - After read-only retention, navigate away/refresh because the interaction is
   closed.
 
+## Lifecycle Corrective Scenarios And Responsiveness Measurement
+
+Purpose: validate that request writes persist already-due outcomes, that
+scheduler candidates are revalidated, and measure end-to-end responsiveness.
+Hosted measurement in DEV is developer-owned.
+
+1. First Chat message at a due deadline: wait past `inactivityExpiresAt`
+   without running jobs (local profile jobs disabled or between runs), then send
+   a new text (or audio) message. Expect `409 CHAT_ABANDONED`; a follow-up
+   status read shows `ABANDONED` without running any job, and the match is
+   `EXPIRED`. Repeat with `POST /api/local-dev/timeouts/chats/{chatId}/expire-now`
+   and expect `409 CHAT_EXPIRED`.
+2. Replay after the deadline: resend the exact `clientMessageId` of a message
+   accepted before the deadline. Expect `200` with the same message id and no
+   lifecycle change.
+3. Stale First Chat candidate: make inactivity due, send a message in the same
+   second before the next job run and confirm the job leaves the chat `ACTIVE`
+   with no reliability event or audit.
+4. Second Chat message after absolute timeout: `expire-now`, then send text or
+   audio without running the job. Expect `409 CHAT_EXPIRED`, `EXPIRED /
+   ABSOLUTE_TIMEOUT` persisted, connection locks released and Home refreshed for
+   both participants. Audio must not be uploaded.
+5. Completion request versus inactivity: with automatic inactivity due at T and
+   a mutual-completion request expiring after T (use
+   `latest-message-automatic-inactivity-due` after creating the request), run
+   the deadline lane after both. Expect the inactivity outcome and the request `CANCELLED`; with
+   `expiresAt <= T`, expect `TIMED_OUT`.
+6. HEART at a due deadline: react after a deadline has passed without running
+   the job. Expect a `409` and no persisted lifecycle change.
+
+Responsiveness measurement for an expired mutual-completion request (or any
+deadline), recorded per run:
+
+- business deadline (`expiresAt` / `timeoutAt` returned by status);
+- persistence time: `reals.lifecycle.deadline.lag` (deadline to commit) and the
+  `CHAT_ENDED` audit timestamp, or the request's resolved timestamp;
+- first status response reflecting the outcome (client network log);
+- the moment Web removes the request panel.
+
+The 10s deadline lane bounds only the scheduler cadence; record p50/p95 of the
+lag and the client-visible delay separately and do not treat the cadence as an
+end-to-end guarantee.
+
 ## Match Expiration Fallback
 
 Purpose: validate the fallback job does not leave stale first-chat matches

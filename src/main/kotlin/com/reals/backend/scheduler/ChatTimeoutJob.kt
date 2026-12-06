@@ -1,7 +1,5 @@
 package com.reals.backend.scheduler
 
-import com.reals.backend.domain.ChatEndReason
-import com.reals.backend.domain.ChatStatus
 import com.reals.backend.service.ChatLifecycleService
 import com.reals.backend.service.LifecycleTransitionTrigger
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
@@ -58,10 +56,9 @@ class ChatTimeoutJob(
 
         batch.items.forEach { chatId ->
             try {
-                val changed = chatLifecycleService.endChat(
+                val changed = chatLifecycleService.processFirstChatDeadline(
                     chatId = chatId,
-                    finalStatus = ChatStatus.EXPIRED,
-                    endedReason = ChatEndReason.ABSOLUTE_TIMEOUT,
+                    now = now,
                     trigger = LifecycleTransitionTrigger.SCHEDULER
                 )
                 if (changed) {

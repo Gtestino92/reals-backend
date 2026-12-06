@@ -147,6 +147,11 @@ class ChatService(
         return chat
     }
 
+    /**
+     * Convenience wrapper that throws inside the current transaction, so a lifecycle outcome
+     * resolved by the attempted write rolls back with it. HTTP entry points use
+     * [sendMessageWithResult] and map the typed rejection only after the transaction commits.
+     */
     fun sendMessage(
         chatId: UUID,
         senderId: UUID,
@@ -229,7 +234,7 @@ class ChatService(
         audioObjectKey: String,
         cleanupTaskId: UUID,
         messageId: UUID,
-        now: OffsetDateTime = OffsetDateTime.now(),
+        now: OffsetDateTime? = null,
         replyTarget: ChatReplyTarget? = null,
     ): SendAudioMessageResult =
         when (

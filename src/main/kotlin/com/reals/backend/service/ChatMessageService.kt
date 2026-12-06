@@ -69,11 +69,26 @@ class ChatMessageService(
         ) : SendAudioMessageResult
     }
 
+    /** Outcome of [resolveDueLifecycleForNewMessage]. */
+    sealed interface DueLifecycleResolution {
+        data object NotDue : DueLifecycleResolution
+
+        data class RejectedAfterResolution(
+            val code: DomainErrorCode,
+            val message: String
+        ) : DueLifecycleResolution
+    }
+
     data class ChatMessagesPage(
         val messages: List<ChatMessage>,
         val hasMore: Boolean
     )
 
+    /**
+     * Convenience wrapper that throws inside the current transaction, so a lifecycle outcome
+     * resolved by the attempted write rolls back with it. HTTP entry points use
+     * [sendMessageWithResult] and map the typed rejection only after the transaction commits.
+     */
     fun sendMessage(
         chatId: UUID,
         senderId: UUID,
@@ -122,37 +137,24 @@ class ChatMessageService(
             }
         }
 
+        // Authoritative clock for this write, read after the Chat lock and the replay check.
         val effectiveNow = now ?: OffsetDateTime.now()
 
         chatAccessService.requireChatPairNotBlocked(chat)
-        chatLifecycleService.validateActiveChatWindow(chat)
-        requireSecondChatJoinedForMessage(chat, senderId)
-        if (chat.chatType == ChatType.FIRST_CHAT) {
-            firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, senderId)
-            chatLifecycleService.requireNoPendingMutualCancellation(chat.id)
-        }
-
-        when (
-            val lifecycleResult =
-                secondChatConversationLifecycleService.beforeSecondChatMessage(
-                    chat = chat,
-                    senderId = senderId,
-                    now = effectiveNow
-                )
-        ) {
-            is SecondChatConversationLifecycleService.SecondChatMessageResult.Continue -> Unit
-            is SecondChatConversationLifecycleService.SecondChatMessageResult.RejectedAfterResolution ->
-                return SendMessageResult.RejectedAfterResolution(
-                    code = lifecycleResult.code,
-                    message = lifecycleResult.message
-                )
-        }
+        val admission =
+            when (val lifecycle = resolveMessageLifecycle(chat, effectiveNow)) {
+                is MessageLifecycle.Admitted -> lifecycle
+                is MessageLifecycle.Rejected ->
+                    return SendMessageResult.RejectedAfterResolution(code = lifecycle.code, message = lifecycle.message)
+            }
+        requireOrdinaryMessageAllowed(chat, senderId)
 
         val resolvedReplyTarget = resolveReplyTarget(
             chat = chat,
             senderId = senderId,
             replyTarget = replyTarget
         )
+        applyMessageAdmission(admission, effectiveNow)
 
         val message =
             chatMessageRepository.save(
@@ -223,6 +225,31 @@ class ChatMessageService(
         )
     }
 
+    /**
+     * Commits an already-due terminal outcome on behalf of a new message attempt that was
+     * rejected by the side-effect-free audio preflight with a deadline conflict, without
+     * uploading or persisting the message. Runs the same locked canonical resolution as the
+     * message write itself; [DueLifecycleResolution.NotDue] means nothing was mutated (the chat
+     * was already terminal, or no deadline is due any more) and the caller keeps its own error.
+     */
+    fun resolveDueLifecycleForNewMessage(
+        chatId: UUID,
+        senderId: UUID,
+        now: OffsetDateTime? = null
+    ): DueLifecycleResolution {
+        val chat = chatAccessService.findByIdForUpdateOrThrow(chatId)
+        chatAccessService.validateChatParticipant(chat, senderId)
+        chatAccessService.requireChatPairNotBlocked(chat)
+        if (chat.status != ChatStatus.ACTIVE) {
+            return DueLifecycleResolution.NotDue
+        }
+        return when (val lifecycle = resolveMessageLifecycle(chat, now ?: OffsetDateTime.now())) {
+            is MessageLifecycle.Admitted -> DueLifecycleResolution.NotDue
+            is MessageLifecycle.Rejected ->
+                DueLifecycleResolution.RejectedAfterResolution(code = lifecycle.code, message = lifecycle.message)
+        }
+    }
+
     fun sendAudioMessageWithResult(
         chatId: UUID,
         senderId: UUID,
@@ -235,7 +262,7 @@ class ChatMessageService(
         audioObjectKey: String,
         cleanupTaskId: UUID,
         messageId: UUID,
-        now: OffsetDateTime = OffsetDateTime.now(),
+        now: OffsetDateTime? = null,
         replyTarget: ChatReplyTarget? = null,
     ): SendAudioMessageResult {
         val chat = chatAccessService.findByIdForUpdateOrThrow(chatId)
@@ -248,40 +275,28 @@ class ChatMessageService(
             validateAudioReplayOrThrow(existing, audioSha256, replyTarget)
             return SendAudioMessageResult.Replayed(existing)
         }
+        // Authoritative clock read after the Chat lock, not before upload or lock waits.
+        val effectiveNow = now ?: OffsetDateTime.now()
         val resolvedReplyTarget = resolveReplyTarget(
             chat = chat,
             senderId = senderId,
             replyTarget = replyTarget,
         )
         chatAccessService.requireChatPairNotBlocked(chat)
-        chatLifecycleService.validateActiveChatWindow(chat)
-        requireSecondChatJoinedForMessage(chat, senderId)
-        if (chat.chatType == ChatType.FIRST_CHAT) {
-            firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, senderId)
-            chatLifecycleService.requireNoPendingMutualCancellation(chat.id)
-        }
-
-        when (
-            val lifecycleResult =
-                secondChatConversationLifecycleService.beforeSecondChatMessage(
-                    chat = chat,
-                    senderId = senderId,
-                    now = now
-                )
-        ) {
-            is SecondChatConversationLifecycleService.SecondChatMessageResult.Continue -> Unit
-            is SecondChatConversationLifecycleService.SecondChatMessageResult.RejectedAfterResolution ->
-                return SendAudioMessageResult.RejectedAfterResolution(
-                    code = lifecycleResult.code,
-                    message = lifecycleResult.message
-                )
-        }
+        val admission =
+            when (val lifecycle = resolveMessageLifecycle(chat, effectiveNow)) {
+                is MessageLifecycle.Admitted -> lifecycle
+                is MessageLifecycle.Rejected ->
+                    return SendAudioMessageResult.RejectedAfterResolution(code = lifecycle.code, message = lifecycle.message)
+            }
+        requireOrdinaryMessageAllowed(chat, senderId)
 
         chatAudioPolicyService.requireAudioEnabled(
             chat = chat,
             userId = senderId,
-            now = now
+            now = effectiveNow
         )
+        applyMessageAdmission(admission, effectiveNow)
 
         val message =
             chatMessageRepository.saveAndFlush(
@@ -298,7 +313,7 @@ class ChatMessageService(
                     audioSizeBytes = audioSizeBytes,
                     audioDurationMillis = audioDurationMillis,
                     audioSha256 = audioSha256,
-                    sentAt = now,
+                    sentAt = effectiveNow,
                     replyToMessageId = resolvedReplyTarget.replyToMessageId,
                     replyToPromptSnapshotId = resolvedReplyTarget.replyToPromptSnapshotId,
                 )
@@ -348,7 +363,10 @@ class ChatMessageService(
         }
 
         chatAccessService.requireChatPairNotBlocked(chat)
-        chatLifecycleService.validateActiveChatWindow(chat)
+        // HEART is not conversational activity: eligibility is checked side-effect free at `now`
+        // (a due terminal outcome rejects it without being persisted here, and nothing is reset,
+        // extended or cancelled). Message writes, not reactions, persist due outcomes.
+        chatLifecycleService.validateActiveChatWindowSideEffectFree(chat, now)
         requireSecondChatJoinedForMessage(chat, userId)
         if (chat.chatType == ChatType.FIRST_CHAT) {
             firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, userId)
@@ -565,6 +583,66 @@ class ChatMessageService(
         val requestedReplyToPromptSnapshotId =
             replyTarget?.takeIf { it.type == ChatReplyTargetType.GUIDANCE_QUESTION }?.targetId
         return Pair(requestedReplyToMessageId, requestedReplyToPromptSnapshotId)
+    }
+
+    private sealed interface MessageLifecycle {
+        data class Admitted(
+            val secondChat: SecondChatConversationLifecycleService.SecondChatMessageResult.Continue?
+        ) : MessageLifecycle
+
+        data class Rejected(
+            val code: DomainErrorCode,
+            val message: String
+        ) : MessageLifecycle
+    }
+
+    /**
+     * Resolves earlier-due lifecycle outcomes for a new text/audio write on the locked [chat]
+     * before the write itself is validated. A due terminal outcome is applied in this
+     * transaction and returned as a typed rejection, so it commits and the HTTP conflict is
+     * produced only after the transactional call returns. Non-ACTIVE chats are rejected with a
+     * normal domain exception before any mutation.
+     */
+    private fun resolveMessageLifecycle(
+        chat: Chat,
+        now: OffsetDateTime
+    ): MessageLifecycle {
+        when (val window = chatLifecycleService.resolveWriteWindow(chat, now)) {
+            ChatLifecycleService.WriteWindowResult.Open -> Unit
+            is ChatLifecycleService.WriteWindowResult.RejectedAfterResolution ->
+                return MessageLifecycle.Rejected(window.code, window.message)
+        }
+        if (chat.chatType != ChatType.SECOND_CHAT) {
+            return MessageLifecycle.Admitted(secondChat = null)
+        }
+        return when (val result = secondChatConversationLifecycleService.resolveBeforeSecondChatMessage(chat, now)) {
+            is SecondChatConversationLifecycleService.SecondChatMessageResult.Continue ->
+                MessageLifecycle.Admitted(secondChat = result)
+            is SecondChatConversationLifecycleService.SecondChatMessageResult.RejectedAfterResolution ->
+                MessageLifecycle.Rejected(result.code, result.message)
+        }
+    }
+
+    /** Validates the requested write against the lifecycle state that resulted from resolution. */
+    private fun requireOrdinaryMessageAllowed(
+        chat: Chat,
+        senderId: UUID
+    ) {
+        requireSecondChatJoinedForMessage(chat, senderId)
+        if (chat.chatType == ChatType.FIRST_CHAT) {
+            firstChatDecisionPolicyService.requireOrdinaryFirstChatMutationAllowed(chat, senderId)
+            chatLifecycleService.requireNoPendingMutualCancellation(chat.id)
+        }
+    }
+
+    /** Applies the message's own request side effects once every validation passed. */
+    private fun applyMessageAdmission(
+        admission: MessageLifecycle.Admitted,
+        now: OffsetDateTime
+    ) {
+        admission.secondChat?.let {
+            secondChatConversationLifecycleService.applySecondChatMessageAdmission(it, now)
+        }
     }
 
     private fun requireSecondChatJoinedForMessage(

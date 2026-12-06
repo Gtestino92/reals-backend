@@ -2,9 +2,11 @@ package com.reals.backend.service
 
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import java.time.Clock
 import java.time.Duration
 import java.time.OffsetDateTime
 
@@ -33,17 +35,18 @@ enum class LifecycleTransitionTrigger(val tagValue: String) {
 interface LifecycleTransitionMetrics {
 
     /**
-     * Records one applied deadline transition. [decidedAt] is the authoritative clock the
-     * transition used for its own eligibility decision (the scheduler run clock or the
-     * request clock), so the recorded lag is `decidedAt - deadline`, floored at zero.
-     * Implementations must only publish the observation once the surrounding transaction
-     * commits, so rolled-back attempts are never counted.
+     * Records one applied deadline transition as deadline-to-commit latency.
+     *
+     * [deadline] is the business deadline of the logical transition. The elapsed time is read
+     * from the application clock when the surrounding transaction has committed successfully
+     * (`commitObservedAt - deadline`), not from the clock the transition used for its own
+     * eligibility decision. Rolled-back attempts are never observed. Without an active
+     * transaction synchronization the observation is taken immediately.
      */
     fun recordDeadlineTransition(
         transition: LifecycleDeadlineTransition,
         trigger: LifecycleTransitionTrigger,
-        deadline: OffsetDateTime,
-        decidedAt: OffsetDateTime
+        deadline: OffsetDateTime
     )
 
     companion object {
@@ -55,26 +58,33 @@ private object NoopLifecycleTransitionMetrics : LifecycleTransitionMetrics {
     override fun recordDeadlineTransition(
         transition: LifecycleDeadlineTransition,
         trigger: LifecycleTransitionTrigger,
-        deadline: OffsetDateTime,
-        decidedAt: OffsetDateTime
+        deadline: OffsetDateTime
     ) = Unit
 }
 
 @Component
-class MicrometerLifecycleTransitionMetrics(
-    private val meterRegistry: MeterRegistry
+class MicrometerLifecycleTransitionMetrics internal constructor(
+    private val meterRegistry: MeterRegistry,
+    private val clock: Clock
 ) : LifecycleTransitionMetrics {
+
+    @Autowired
+    constructor(meterRegistry: MeterRegistry) : this(meterRegistry, Clock.systemUTC())
 
     override fun recordDeadlineTransition(
         transition: LifecycleDeadlineTransition,
         trigger: LifecycleTransitionTrigger,
-        deadline: OffsetDateTime,
-        decidedAt: OffsetDateTime
+        deadline: OffsetDateTime
     ) {
-        val lag = Duration.between(deadline, decidedAt).takeUnless { it.isNegative } ?: Duration.ZERO
+        val deadlineInstant = deadline.toInstant()
         val record = {
+            // Read the clock only once the commit succeeded, so the duration covers scheduler
+            // cadence, candidate backlog, lock waits and the commit itself. A deadline later than
+            // the commit clock (an explicit request/test clock ahead of wall time, or clock skew
+            // between instances) cannot be a real latency and is clamped to zero.
+            val lag = Duration.between(deadlineInstant, clock.instant()).takeUnless { it.isNegative } ?: Duration.ZERO
             Timer.builder(DEADLINE_LAG)
-                .description("Delay between an authoritative lifecycle deadline and the committed transition decision")
+                .description("Delay between an authoritative lifecycle deadline and the successful commit of its transition")
                 .tag(TRANSITION, transition.tagValue)
                 .tag(TRIGGER, trigger.tagValue)
                 .register(meterRegistry)

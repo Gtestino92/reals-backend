@@ -1,9 +1,5 @@
 package com.reals.backend.scheduler
 
-import com.reals.backend.domain.Chat
-import com.reals.backend.domain.ChatEndReason
-import com.reals.backend.domain.ChatStatus
-import com.reals.backend.service.ChatAccessService
 import com.reals.backend.service.ChatLifecycleService
 import com.reals.backend.service.LifecycleTransitionTrigger
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
@@ -15,7 +11,6 @@ import java.time.OffsetDateTime
 
 @Component
 class InactivityCheckJob(
-    private val chatAccessService: ChatAccessService,
     private val chatLifecycleService: ChatLifecycleService,
     @param:Value("\${chat.first-chat.inactivity-threshold-minutes:5}")
     private val inactivityThresholdMinutes: Long,
@@ -43,7 +38,8 @@ class InactivityCheckJob(
         require(batchSize > 0) { "scheduler.inactivity-check-job.batch-size must be positive" }
         val startedAt = System.nanoTime()
 
-        val threshold = OffsetDateTime.now().minusMinutes(inactivityThresholdMinutes)
+        val now = OffsetDateTime.now()
+        val threshold = now.minusMinutes(inactivityThresholdMinutes)
         val batch =
             boundedSchedulerBatch(
                 fetchedCandidates = chatLifecycleService.findInactiveChatIds(
@@ -59,12 +55,11 @@ class InactivityCheckJob(
 
         batch.items.forEach { chatId ->
             try {
-                val chat: Chat = chatAccessService.findByIdOrThrow(chatId)
-
-                val changed = chatLifecycleService.endChat(
-                    chatId = chat.id,
-                    finalStatus = ChatStatus.ABANDONED,
-                    endedReason = ChatEndReason.INACTIVITY_TIMEOUT,
+                // Candidates are advisory: the locked revalidation skips a chat whose inactivity
+                // deadline moved after selection and applies an earlier-due absolute timeout instead.
+                val changed = chatLifecycleService.processFirstChatDeadline(
+                    chatId = chatId,
+                    now = now,
                     trigger = LifecycleTransitionTrigger.SCHEDULER
                 )
                 if (changed) {

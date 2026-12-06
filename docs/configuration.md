@@ -509,7 +509,9 @@ Request paths already resolve any due lifecycle outcome under the authoritative
 lock before applying an action, and status endpoints already suppress actions
 whose deadline passed, so scheduler cadence only bounds how long a due outcome
 stays unpersisted when nobody acts. The persisted delay is at most one fixed
-delay plus the run time (`reals.lifecycle.deadline.lag` measures it):
+delay plus the run time plus any lock wait (`reals.lifecycle.deadline.lag`
+measures the observed deadline-to-commit latency; a 10s cadence is not a 10s
+end-to-end guarantee):
 
 | Transition | Before (Dev / prod) | After (Dev / prod) |
 | --- | --- | --- |
@@ -911,10 +913,15 @@ Current custom application meters:
   scheduler run fetched more eligible work than it processed and `0` otherwise.
   Tags: `job=<bounded job class name>`. The second-chat lanes report as
   `job=SecondChatDeadlineJob` and `job=SecondChatLifecycleJob`.
-- `reals.lifecycle.deadline.lag`: timer (seconds) from an authoritative
-  lifecycle deadline to the committed transition decision, floored at zero.
-  Recorded once per applied transition after commit (rolled-back attempts are not
-  counted). Tags: `transition=first_chat_absolute_timeout|first_chat_inactivity|
+- `reals.lifecycle.deadline.lag`: timer (seconds) of deadline-to-commit
+  latency: from the business deadline of the logical transition to the moment
+  the application clock is read in the transaction's `afterCommit` callback. It
+  therefore includes scheduler cadence, candidate backlog, lock waits and the
+  commit, not only the decision. Recorded once per applied transition and only
+  after a successful commit (rolled-back attempts are never observed). A
+  deadline later than the commit clock (an explicit request/test clock ahead of
+  wall time, or clock skew between instances) cannot be a real latency and is
+  clamped to zero. Tags: `transition=first_chat_absolute_timeout|first_chat_inactivity|
   second_chat_no_show_claim|second_chat_hard_cutoff_no_show|
   second_chat_mutual_completion_timeout|second_chat_partner_inactivity_claim|
   second_chat_automatic_inactivity|second_chat_initial_silence|

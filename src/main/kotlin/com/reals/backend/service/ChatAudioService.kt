@@ -44,11 +44,24 @@ class ChatAudioService(
             replyTarget = replyTarget,
         )?.let { return ChatAudioSendResult.Replayed(it) }
 
-        chatMessageService.preflightNewAudioMessage(
-            chatId = chatId,
-            senderId = senderId,
-            replyTarget = replyTarget,
-        )
+        try {
+            chatMessageService.preflightNewAudioMessage(
+                chatId = chatId,
+                senderId = senderId,
+                replyTarget = replyTarget,
+            )
+        } catch (ex: DomainConflictException) {
+            // The preflight is side-effect free. When it reports a deadline conflict, commit the
+            // canonical due outcome in its own locked transaction (no upload) and map the typed
+            // rejection only after that transaction returned.
+            if (ex.code in DEADLINE_CONFLICT_CODES) {
+                val resolution = chatMessageService.resolveDueLifecycleForNewMessage(chatId = chatId, senderId = senderId)
+                if (resolution is ChatMessageService.DueLifecycleResolution.RejectedAfterResolution) {
+                    throw DomainConflictException(code = resolution.code, message = resolution.message)
+                }
+            }
+            throw ex
+        }
 
         val messageId = UUID.randomUUID()
         val objectKey = storageService.chatAudioObjectKey(chatId = chatId, messageId = messageId)
@@ -102,6 +115,10 @@ class ChatAudioService(
             )
             ChatAudioSendResult.Replayed(winner)
         }
+    }
+
+    private companion object {
+        val DEADLINE_CONFLICT_CODES = setOf(DomainErrorCode.CHAT_EXPIRED, DomainErrorCode.CHAT_ABANDONED)
     }
 
     private fun sha256Hex(bytes: ByteArray): String {

@@ -145,7 +145,6 @@ class FirstChatDecisionOnlyIntegrationTest : BaseIT() {
 
         val summary =
             InactivityCheckJob(
-                chatAccessService = chatAccessService,
                 chatLifecycleService = chatLifecycleService,
                 inactivityThresholdMinutes = 5,
                 batchSize = 10
