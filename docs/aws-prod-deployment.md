@@ -1,7 +1,18 @@
 # AWS Production Deployment Runbook
 
+> **Classification: available AWS production deployment procedure.** The
+> `Deploy AWS Prod` workflow (manual `workflow_dispatch` only) and
+> `ops/aws/deploy-backend.sh` remain in the repository, and `CI` validates and
+> tests the script. Statements in this document about existing production
+> infrastructure, successful deployments and manual validation are **documented
+> historical state** recorded when this runbook was written. They have not been
+> re-verified against live infrastructure in the December 2026 documentation
+> review; confirm the live AWS account, host and runtime before treating them as
+> active. The current DEV environment is on Railway; see
+> [dev-deployment.md](dev-deployment.md).
+
 This repository contains the manually triggered AWS production backend
-deployment workflow currently used for Reals production. The workflow deploys
+deployment workflow documented for Reals production. The workflow deploys
 immutable GHCR images to the existing production EC2 host through SSM, validates
 public readiness and ping, and preserves application-image rollback semantics.
 
@@ -320,6 +331,9 @@ exist, `Deployment stage` and `Error code` describe the original failed new
 deployment rather than later rollback health-check activity.
 
 ## Current Production State
+
+Documented historical state, not re-verified in the December 2026 review (see
+the classification note at the top).
 
 Implemented and deployed:
 

@@ -1,5 +1,13 @@
 # Deployment Inventory and AWS Dev Plan
 
+> **Classification: historical planning analysis (July 2026).** This document
+> records the inventory, options and phased plan used to choose a first hosted
+> dev environment on AWS. It is not a current runbook. The current DEV
+> deployment runs on Railway with Aiven PostgreSQL, Cloudflare R2, Cloudflare
+> Pages and Firebase; see [dev-deployment.md](dev-deployment.md). The
+> alternative AWS dev runbook is [aws-dev-deployment.md](aws-dev-deployment.md).
+> Statements below such as "current" or "now" describe the July 2026 snapshot.
+
 Retrieval date for external facts: 2026-07-21.
 Deployment automation update: 2026-07-23.
 

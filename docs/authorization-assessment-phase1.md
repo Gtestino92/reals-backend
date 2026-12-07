@@ -1,5 +1,16 @@
 # Backend authorization assessment, phase 1
 
+> **Classification: historical assessment and remediation evidence.** Kept for
+> its scenario matrix, negative coverage and validation record; it does not
+> define current requirements. Current owners:
+> [security-mvp.md](security-mvp.md) (implemented boundaries),
+> [security-technical-debt.md §8](security-technical-debt.md#8-backend-object-level-authorization-bolaidor)
+> (remaining authorization work, including the open post-block/post-closure
+> scheduling-history decision), [commons/api.md](commons/api.md) (contract) and
+> [technical-debt-prod.md](technical-debt-prod.md#test-reliability) (the
+> unexplained visual-fixture test failures). The `ACCESS_DENIED` message finding
+> below was remediated (generic message in `GlobalExceptionHandler`).
+
 ## Independent review follow-up
 
 A HEART replay could return an already-reacted counterpart audio message before checking the pair block. The ordinary response mapper would then sign it. The reaction service now returns `409 USER_PAIR_BLOCKED` for this replay using its existing chat lock. Text replays still succeed, and blocking leaves the recorded HEART intact.
@@ -34,7 +45,7 @@ All 383 distinct tests selected for this assessment passed across the initial ru
 
 Assessed the local snapshot of `origin/development` at `c280bd03913236c93086ceeb35ec11e45c2556ef` on `security/pentest-authorization-phase1`. A and B are synthetic participants in the same interaction. C is a separately persisted, authenticated user outside it. Fixtures are created per test. The assessment covers selected object reads, disclosure decisions, lifecycle gates and administrative operations.
 
-Controller integration tests use Spring MockMvc, the application's security chain, services and repositories. `ControllerIT.authenticatedAs` supplies a Spring Security principal. The test profile creates a fresh in-memory H2 database per application context and disables scheduling. Most cases run in rollback transactions. The new media tests replace storage with a mock and check whether URL resolution was invoked. The local Firebase profile expects a service account and real token verification, so it was unsuitable here. The attached frontend environment file was unnecessary. [Local development](local-development.md#local-firebase-auth) · [Existing security debt, item 8](security-technical-debt.md#8-backend-object-level-authorization-bolaidor-tests)
+Controller integration tests use Spring MockMvc, the application's security chain, services and repositories. `ControllerIT.authenticatedAs` supplies a Spring Security principal. The test profile creates a fresh in-memory H2 database per application context and disables scheduling. Most cases run in rollback transactions. The new media tests replace storage with a mock and check whether URL resolution was invoked. The local Firebase profile expects a service account and real token verification, so it was unsuitable here. The attached frontend environment file was unnecessary. [Local development](local-development.md#local-firebase-auth) · [Existing security debt, item 8](security-technical-debt.md#8-backend-object-level-authorization-bolaidor)
 
 ## Authorization map
 

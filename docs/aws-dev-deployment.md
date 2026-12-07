@@ -1,5 +1,13 @@
 # AWS Dev Deployment Runbook
 
+> **Classification: alternative manual runbook.** The current shared DEV
+> backend runs on Railway; see [dev-deployment.md](dev-deployment.md). This
+> document describes an AWS dev path that the repository still supports through
+> the manually dispatched `Deploy AWS Dev` workflow and `ops/aws/deploy-backend.sh`
+> (validated and tested by `CI`). Whether any AWS dev infrastructure currently
+> exists is unverified. "Current" below refers to this AWS design, not to the
+> active DEV environment.
+
 This repository now supports a manually triggered AWS dev backend deployment.
 The workflow deploys an immutable GHCR image that was already built, scanned,
 and published by the existing CI workflow on `development`.

@@ -19,17 +19,32 @@ read as an architecture document or changelog.
   production path.
 - This document intentionally omits work that is already implemented unless a
   short implemented-foundation note prevents confusion about remaining debt.
+- Security hardening (headers, CORS/HSTS, XSS, session threat model, App Check,
+  supply chain, BOLA, media caching, secrets/log exposure, DAST, provisioning
+  quotas) is owned by `docs/security-technical-debt.md`. Items here link to it
+  instead of duplicating it.
+- "Source check (2026-12)" notes record what backend source at `b7c359d` (and,
+  where stated, Web `32b0a39` or Android `83e4ef7`) shows. They are not
+  deployment or runtime verification.
 
 ## P0 - required before broader public exposure
 
 ### Production environment and release boundary
 
-- Continue promoting immutable `master` ancestor SHAs only through the
-  operational `Deploy AWS Prod` workflow; do not deploy `latest`, `master` or
-  `development` tags.
-- Complete the real production backup/restore procedure and restore drill. The
-  repository workflow intentionally performs application rollback only and never
-  automatic database rollback.
+- Confirm the active production platform before the next release. The AWS
+  production state in `docs/aws-prod-deployment.md` is documented history that
+  was not re-verified in the December 2026 review; DEV now runs on Railway
+  (`docs/dev-deployment.md`). Whatever the platform, promote only immutable
+  reviewed `master` revisions, never `latest`, `master` or `development` tags.
+  On AWS this means the `Deploy AWS Prod` workflow.
+- Production backups and recovery: define backup scope, retention, RPO/RTO and
+  ownership for PostgreSQL and the object store (including R2 if used), then
+  complete and document a restore drill. Repository workflows perform
+  application rollback only and never automatic database rollback. A restore
+  must reapply finalized deletions, withdrawals and retired-key purges before
+  serving traffic (see `docs/security-mvp.md#shared-contacts-and-third-party-privacy`
+  and the data-retention items below). DEV (Aiven) backup and point-in-time
+  recovery settings are also unverified.
 - Keep Flyway migrations intended for production N-1 compatible as documented
   in `docs/aws-prod-deployment.md`; if a migration is not N-1 compatible, the
   production deploy must use `ROLLBACK_MODE=disabled`.
@@ -73,23 +88,30 @@ read as an architecture document or changelog.
 
 ### Backoffice and safety operations boundary
 
-- Define production access for `/api/admin/**`: internal-only network, VPN/Zero
-  Trust, MFA, Firebase custom claims or persisted admin roles. The current
-  verified-email allowlist is acceptable for dev/MVP but is not a complete
-  production access model by itself.
+- Define the remaining production access model for `/api/admin/**`.
+  Source check (2026-12): Google sign-in plus TOTP grants bound to one
+  allowlisted UID and verified email, an allowlisted Web App ID and verified
+  App Check are implemented (`AdminAccessService`, `docs/admin-auth.md`).
+  Still open: network-level restriction (internal-only, VPN/Zero Trust) if
+  required, more than one administrator, roles/scopes, and operator enrollment
+  and recovery beyond the offline single-administrator procedure.
 - Define operator runbooks for report triage, evidence handling, penalty
   confirmation, abusive-report dismissal, correction, appeal and audit review.
 - Define child-safety legal/operational workflows before public users: specialist
   review ownership, escalation criteria, external-authority reporting, CSAM/CSAE
   handling, preservation rules and user communications.
-- If a browser-based admin UI is introduced, configure restrictive CORS for the
-  official admin origin only. CORS is not a substitute for authentication,
-  authorization, MFA or network controls.
+- Configure restrictive CORS for the official production admin origin only.
+  Source check (2026-12): the browser admin UI exists in Web (`src/admin`) and
+  the backend origin allowlist is implemented (`ApiCorsConfiguration`,
+  `REALS_CORS_ALLOWED_ORIGINS`); the production value is not set or verified.
+  CORS is not a substitute for authentication, authorization, MFA or network
+  controls.
 
 ### Rate-limit and edge configuration
 
-- Verify the production Nginx/reverse-proxy client-IP boundary before enabling
-  dedicated password-reset or persistent provisioning quotas. The pre-auth
+- Verify the production ingress client-IP boundary (Nginx on the documented AWS
+  path, or the Railway edge) before enabling dedicated password-reset or
+  persistent provisioning quotas. The pre-auth
   limiter uses the [shared client IP resolver](security-mvp.md#rate-limiting-boundaries).
 - Review public capacities for provisioning, password reset, message sends,
   profile-photo uploads/replacements and safety reports before opening traffic.
@@ -157,7 +179,9 @@ read as an architecture document or changelog.
 ### Safety and moderation operations
 
 - Provide production-grade backoffice UX/tooling for the implemented backend
-  safety report and profile-photo review endpoints.
+  safety report and profile-photo review endpoints. Source check (2026-12): Web
+  `src/admin` already covers photo review, reports, appeals and diagnostics;
+  production readiness, operator runbooks and deployed validation remain.
 - Add pagination or cursor access to admin lists when report/photo-review volume
   outgrows the current bounded list shape.
 - Define policy for admin-created reports optionally creating blocks or other
@@ -207,6 +231,48 @@ read as an architecture document or changelog.
 - Keep automated public smoke checks limited to readiness/ping.
   `/actuator/info` and `/actuator/metrics/**` must remain admin-only.
 
+### Lifecycle deadline follow-ups (B1)
+
+Status: the B1 lifecycle work is merged into `development` and is part of the
+DEV deployment at `b7c359d`: deadline lanes (`8cc1b80`, PR #245) and the
+corrective commits `5f1e0b5` and `9a859b3` (PR #246, merge `b7c359d`). They
+added commit-before-reject for message writes and request-side settlements,
+clock-after-lock for reactions, completion requests/decisions and inactivity
+claims, one canonical earliest-deadline First Chat outcome for jobs and message
+writes, and side-effect-free rejection of First Chat ordinary exits once a
+deadline is due. Semantics are in `docs/commons/state-machine.md` and
+`docs/configuration.md#lifecycle-deadline-lanes-b1`. Remaining:
+
+- **Residual ordinary-exit deadline precedence.** Identified from source:
+  `ChatExitService.validateOrdinaryExitWindow` checks the absolute timeout
+  (`validateActiveChatWindow`) before the canonical earliest-due check
+  (`ChatLifecycleService.validateActiveChatWindowSideEffectFree`). When First
+  Chat inactivity fell due before `timeoutAt` and both are now due, an ordinary
+  exit is rejected with `CHAT_EXPIRED` although the canonical outcome the
+  scheduler persists is inactivity (`ABANDONED`, `CHAT_ABANDONED`). The
+  rejection is side-effect free; only the error code disagrees with the state
+  machine. `ChatExitService` also reads `OffsetDateTime.now()` instead of the
+  injected `Clock`, and the client-triggered mutual-cancellation timeout reads
+  a second timestamp. Align the exit path with the canonical outcome and the
+  clock-after-lock rule, with tests immediately before, at and after each
+  deadline and at their tie.
+
+### Test reliability
+
+- **B1 timestamp-sensitive test.** Identified from source:
+  `ChatLifecycleCorrectiveIntegrationTest` "first chat exit before the
+  inactivity deadline keeps unilateral cancellation semantics" sets
+  `startedAt` four minutes before wall-clock now against the five-minute
+  inactivity threshold, and the exit service reads the wall clock. It depends on
+  elapsed real time. Move it to an explicit clock together with the residual
+  exit fix above.
+- **Unexplained visual-fixture failures.** The phase-1 authorization
+  assessment recorded a first-write `409` in an existing duplicate
+  personal-message test and a block-history test stopping during visual fixture
+  setup. Neither recurred on rerun and no root cause was established. Investigate
+  test isolation and the original run environment before adding retries or
+  timing changes. [Assessment](authorization-assessment-phase1.md)
+
 ## P2 - scale/operational hardening triggered by evidence
 
 ### Data access and read models
@@ -244,9 +310,12 @@ read as an architecture document or changelog.
 
 ### Scheduling read volume
 
-- Deploy the scheduling snapshot endpoint before switching Web to it. Until a
-  client adopts it, that client still pays for the legacy reads. Android and
-  older Web builds can continue using the individual endpoints.
+- Source check (2026-12): the scheduling snapshot endpoint
+  (`GET /api/connections/{connectionId}/scheduling-snapshot`,
+  `SchedulingSnapshotService`) is implemented and included in the DEV
+  deployment at `b7c359d`, and Web `src/scheduling/SchedulingSession.ts` uses
+  it. Production deployment is unverified. Android and older Web builds still
+  pay for the individual legacy reads.
 - A disposable PostgreSQL 16 fixture measured 22 Hibernate statements for the
   six authenticated Web negotiation reads and 6 for one snapshot. Both counts
   include the Firebase token filter's user lookup and effective-ban check on
@@ -262,6 +331,28 @@ read as an architecture document or changelog.
   Partner count, proposal history and availability
   windows can still increase rows transferred. Measure response size, latency
   and pool occupancy under real polling concurrency after client adoption.
+
+### SQL query-count and performance investigation (B2)
+
+- Status: **not started**. Do not start it without explicit prioritization.
+- Intended scope: statement counts and latency of hot read and write paths on
+  real PostgreSQL, proposing changes only from measured evidence.
+- Existing baselines to start from: the scheduling and Home counts above, the
+  Home query-count test in `docs/testing.md`, the deadline-lane idle cost in
+  `docs/configuration.md#lifecycle-deadline-lanes-b1`, and the read-only
+  queries in `docs/lifecycle-diagnostics.sql` and
+  `docs/engagement-capacity-diagnostics.sql`.
+
+### Runtime resource and cost measurements
+
+- No memory, CPU, connection-pool or provider-cost measurements are recorded
+  for any hosted environment. The `Dockerfile` sets no JVM memory options and
+  the Hikari pool uses the Spring Boot default size.
+- Before sizing production or adding instances, measure heap and container
+  memory, CPU, Hikari pool occupancy against the database connection limit,
+  scheduler run duration and monthly cost for the backend host, PostgreSQL,
+  object storage and Firebase under representative load. Record the results
+  with their environment, revision and date.
 
 ### Reliability score cache
 
@@ -350,10 +441,14 @@ read as an architecture document or changelog.
 - Account deletion request containment, 30-day recovery and Firebase/local
   finalization are implemented. The remaining debt is final purge,
   anonymization and retention policy after recovery.
-- AWS dev and prod deployments are implemented through GitHub Actions, GHCR
-  immutable SHA images, GitHub OIDC, SSM Run Command, EC2 Docker replacement,
-  readiness checks and host-side automatic application-image rollback.
-- Production is deployed in `us-east-2` with a dedicated EC2 backend instance,
+- The shared DEV backend runs on Railway with Aiven PostgreSQL, Cloudflare R2,
+  Cloudflare Pages and Firebase (`docs/dev-deployment.md`).
+- Manual AWS dev and prod deployment workflows exist in the repository through
+  GitHub Actions, GHCR immutable SHA images, GitHub OIDC, SSM Run Command, EC2
+  Docker replacement, readiness checks and host-side automatic
+  application-image rollback.
+- Documented historical state, not re-verified in the December 2026 review:
+  production is deployed in `us-east-2` with a dedicated EC2 backend instance,
   private PostgreSQL RDS, private S3 profile-photo bucket, DNS/HTTPS/TLS,
   Nginx, production Firebase configuration and enforced backend Firebase App
   Check. `Deploy AWS Prod` deployments and production Flyway migrations have
@@ -397,7 +492,7 @@ Treat this as an independent feature sharing the contact normalization infrastru
 - Keep exclusion lists private and independently manageable.
 - Define behavior for number changes, recycled numbers, existing interactions and exclusion removal.
 - Do not conflate contact-based exclusions with existing irreversible user-pair safety blocks.
-- Verified phone-number association is a prerequisite for reliable phone-based account exclusion.
+- Verified phone-number association is a prerequisite for reliable phone-based account exclusion. Phone ownership verification is future work: the backend stores no account phone number today (only HMAC digests of selected contacts). It needs its own design for the verification provider, re-verification on number change or recycling, privacy and retention.
 - Never expose whether an excluded number belongs to a registered Reals account.
 - Subtract numbers on either independent exclusion list from overlap and safely terminate existing non-finalized interactions without disclosing private reasons.
 
@@ -441,7 +536,10 @@ Instagram integration and scraping-based approaches are not planned.
 - Keep revocation and exclusion enforcement authoritative.
 - Review storage growth, query plans and connection-pool impact before enabling the feature.
 
-#### Validation gates
+#### Validation gates (production release gates)
+
+Shared-contact processing stays disabled by default until these gates and the release review in `docs/security-mvp.md#shared-contacts-and-third-party-privacy` (legal basis, consent wording, retention and backup expiry, non-user objection and deletion) are complete. Only synthetic selections may be processed before that sign-off.
+
 
 - Synthetic cross-platform proof of concept.
 - OAuth/provider-policy and privacy review.

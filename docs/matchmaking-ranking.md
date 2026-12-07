@@ -46,7 +46,7 @@ already run.
   log-weights, adds Gumbel noise and sorts into a complete weighted permutation
   without replacement.
 
-Hosted AWS `dev`, prod and `local-firebase` default to
+Hosted `dev`, prod and `local-firebase` default to
 `PROBABILISTIC_WEIGHTED`. The shared default remains `LEGACY_EARLY_ACCEPT`.
 Each environment can be switched with `MATCHMAKING_RANKING_MODE`.
 
@@ -124,7 +124,7 @@ components additive.
   `SHADOW` and adds affinity log-weight to the actual probabilistic weight.
   `ACTIVE` is rejected with `LEGACY_EARLY_ACCEPT`.
 
-Hosted AWS `dev` and prod default affinity to `ACTIVE`, so affinity modifies
+Hosted `dev` and prod default affinity to `ACTIVE`, so affinity modifies
 probabilistic candidate weights by default. `local-firebase` remains `SHADOW`
 for local observation. Affinity is never a hard eligibility filter: it does not
 override gender/preferences, intention, age, distance/location, blocks,

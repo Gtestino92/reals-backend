@@ -335,9 +335,10 @@ or durable quota enforcement remains deferred.
 Railway DEV uses public HTTP networking on a Railway-managed domain. Railway
 documents `X-Real-IP` as the client address header. The deployment configuration
 does not identify stable direct proxy addresses or establish header overwrite
-behavior on all paths to the container. AWS uses operator-managed Nginx in front
-of a loopback-bound Docker port. The Nginx configuration lives outside this
-repository.
+behavior on all paths to the container. The documented AWS deployment path
+([dev](aws-dev-deployment.md), [prod](aws-prod-deployment.md)) uses
+operator-managed Nginx in front of a loopback-bound Docker port. The Nginx
+configuration lives outside this repository.
 
 Before enabling the dedicated password-reset limit or persistent network
 provisioning quotas in a hosted environment, verify the exact direct proxy peers
@@ -445,8 +446,9 @@ must not treat Firebase registration as proof of a provisioned Reals account or
 loop immediate retries. Web/Android behavior still requires independent review.
 Successful response bodies and existing 200/201 semantics are preserved.
 
-Before production activation, verify the actual public ingress to Nginx/Docker
-and the servlet container, not just a local MockMvc request:
+Before production activation, verify the actual public ingress of the target
+environment (Railway edge, or Nginx/Docker on the documented AWS path) and the
+servlet container, not just a local MockMvc request:
 
 1. Identify every proxy hop and ensure direct backend access is restricted.
 2. Verify ingress overwrites `X-Real-IP` and configure the resolver's trusted

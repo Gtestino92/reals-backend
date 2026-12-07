@@ -379,7 +379,11 @@ Credential modes:
   not inject `STORAGE_S3_ACCESS_KEY_ID`, `STORAGE_S3_SECRET_ACCESS_KEY` or
   `STORAGE_S3_SESSION_TOKEN` in this mode.
 
-Native Amazon S3 example for AWS-hosted `dev`/`prod`:
+Native Amazon S3 example for the AWS deployment runbooks
+([aws-dev-deployment.md](aws-dev-deployment.md),
+[aws-prod-deployment.md](aws-prod-deployment.md)). The current Railway DEV
+environment uses Cloudflare R2 instead (see the R2 example below and
+[dev-deployment.md](dev-deployment.md#application-media-storage-cloudflare-r2)):
 
 ```text
 STORAGE_S3_CREDENTIALS_MODE=DEFAULT_CHAIN
@@ -413,7 +417,7 @@ STORAGE_S3_PATH_STYLE_ACCESS_ENABLED=true
 STORAGE_S3_READ_URL_MODE=PRESIGNED
 ```
 
-R2 example:
+R2 example (the current Railway DEV storage provider):
 
 ```text
 STORAGE_S3_CREDENTIALS_MODE=STATIC
@@ -851,8 +855,11 @@ token when needed:
 ```
 
 Use the manual `Smoke check` GitHub Actions workflow after a runtime update. For
-the dev environment, pass the deployed backend base URL. The workflow validates
-only public operational endpoints.
+the Railway DEV environment, pass `https://reals-backend-dev.up.railway.app`
+(see [dev-deployment.md](dev-deployment.md#runtime-checks)). The workflow
+validates only public operational endpoints. Image metadata in
+`/actuator/info` reflects Docker build arguments; an image built without them
+reports `revision` as `unknown`.
 
 ## Diagnostic Metrics
 

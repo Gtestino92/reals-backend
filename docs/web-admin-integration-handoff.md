@@ -1,5 +1,14 @@
 # Web Integration Handoff
 
+> **Classification: historical handoff.** This was the backend-to-Web handoff
+> for administrative authentication. Current owners: the HTTP contract in
+> [commons/api.md](commons/api.md#administrative-authentication), backend
+> behavior and client obligations in
+> [admin-auth.md](admin-auth.md#web-client-integration-requirements), and
+> remaining security work in [security-technical-debt.md](security-technical-debt.md#administrative-mfa-integration-follow-up).
+> The "Deferred Web tasks" listed below have since been implemented in Web
+> source; deployed-browser validation remains open.
+
 Backend only; no Web code or Firebase Console changes were made.
 
 Use the existing Firebase account, Google sign-in and recent reauthentication (<5 minutes).

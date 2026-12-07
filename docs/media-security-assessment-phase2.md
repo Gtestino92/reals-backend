@@ -1,5 +1,15 @@
 # Private media and session isolation assessment, phase 2
 
+> **Classification: historical assessment and remediation evidence.** Findings
+> describe the 2026-11-24 baselines below. Since then the backend persists
+> `Cache-Control: no-store` on new media and emits
+> `X-Reals-Counterpart-Audio-Access`, and both clients consume that signal in
+> source (Web `src/auth/api.ts`; Android `ChatRepository.kt`); runtime/device
+> validation of the client remediation is not established here. Remaining work
+> is owned by
+> [security-technical-debt.md §10](security-technical-debt.md#10-private-media-url-expiration-caching-and-leakage-prevention)
+> and the [storage operator procedure](storage-r2-configuration.md#rollout-and-existing-objects).
+
 Assessment date: 2026-11-24. Baselines: backend `9a9893380f5afa73adb74606b32cd754edc4abea`, Web `446bc9066efac8df01890dc3fca89fff5334c513`, Android `97827fbb950c69bd58d4ab48f0c5aca280508b3b` (each `origin/development`). This follows [phase 1](authorization-assessment-phase1.md). No production service, real identity, private user object, hosted bucket, or live configuration was accessed. The attached Web `.env.local` was not read or used.
 
 ## Confirmed findings at the assessment baseline

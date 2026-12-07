@@ -1,5 +1,9 @@
 # Hosted DEV administrator tooling
 
+The folder name `16 - AWS Dev Tooling` is historical. The requests target the
+current Railway DEV backend (`https://reals-backend-dev.up.railway.app`); the
+AWS dev path is only an [alternative runbook](../../docs/aws-dev-deployment.md).
+
 In Railway DEV, use the dev execution profile and enable both
 `DEV_REMOTE_TOOLING_ENABLED=true` and `DEV_REMOTE_TOOLING_PASSWORD_AUTH_ENABLED=true`.
 The password option defaults to false. Use the existing backend administrator UID,

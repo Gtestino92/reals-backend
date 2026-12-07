@@ -10,9 +10,10 @@ canonical current-state document covers the implemented behavior.
 
 ## Current MVP status
 
-- The first external dev backend has been selected and implemented on AWS.
-  Current behavior is documented in `docs/dev-deployment.md` and
-  `docs/aws-dev-deployment.md`.
+- The shared DEV backend runs on Railway with Aiven PostgreSQL, Cloudflare R2,
+  Cloudflare Pages (Web) and Firebase; see `docs/dev-deployment.md`. The AWS
+  dev path in `docs/aws-dev-deployment.md` remains an alternative manual
+  runbook.
 - The core backend flow is implemented with Firebase auth, PostgreSQL/Flyway,
   S3-compatible media storage, profile photos, profile activation, matchmaking,
   Home reads, first chat, visual review, scheduling, second chat, safety
