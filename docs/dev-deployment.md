@@ -341,6 +341,10 @@ established by this repository:
 - **Railway:** build source and builder, deploy trigger, healthcheck path,
   restart policy, replicas, region, CPU/memory limits, JVM options, the
   current variable values, and whether secret variables are sealed.
+  Earlier memory and Hikari pool tuning (maximum 5 / minimum idle 1) is
+  recorded as a historical observation in
+  [production debt](technical-debt-prod.md#runtime-resource-and-cost-measurements);
+  whether it is applied today is unverified.
 - **Trusted client IP:** `TRUSTED_CLIENT_IP_PROXIES` should stay empty until the
   [ingress verification](security-mvp.md#client-ip-verification-gap-and-activation-prerequisite)
   is complete. The dedicated password-reset limit and persistent provisioning

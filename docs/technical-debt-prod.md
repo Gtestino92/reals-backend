@@ -272,6 +272,11 @@ deadline is due. Semantics are in `docs/commons/state-machine.md` and
   setup. Neither recurred on rerun and no root cause was established. Investigate
   test isolation and the original run environment before adding retries or
   timing changes. [Assessment](authorization-assessment-phase1.md)
+- **`ChatMessageReactionIntegrationTest` reliability.** An earlier review
+  flagged this class for a reliability follow-up; its failure mode is not
+  recorded in this repository. When it next fails, record the test method,
+  environment and failure, and review it for wall-clock or ordering
+  dependence before adding retries.
 
 ## P2 - scale/operational hardening triggered by evidence
 
@@ -345,9 +350,18 @@ deadline is due. Semantics are in `docs/commons/state-machine.md` and
 
 ### Runtime resource and cost measurements
 
-- No memory, CPU, connection-pool or provider-cost measurements are recorded
-  for any hosted environment. The `Dockerfile` sets no JVM memory options and
-  the Hikari pool uses the Spring Boot default size.
+- Committed configuration at `b7c359d`: the `Dockerfile` sets no JVM memory
+  options and no profile sets a Hikari pool size, so the Spring Boot defaults
+  apply unless the host environment overrides them.
+- Historical observations reported by the developer from earlier hosted DEV
+  work (not recorded with revision, date or method in this repository, and not
+  re-verified): a Hikari pool of maximum 5 / minimum idle 1 was used to stay
+  within Aiven PostgreSQL connection limits; process VmRSS dropped from about
+  975 MB to about 614 MB after memory tuning; Railway showed memory pressure
+  before that tuning. Whether those settings are applied in the current Railway
+  service (for example through environment variables) is unverified.
+- No current memory, CPU, connection-pool or provider-cost measurement is
+  recorded for any hosted environment.
 - Before sizing production or adding instances, measure heap and container
   memory, CPU, Hikari pool occupancy against the database connection limit,
   scheduler run duration and monthly cost for the backend host, PostgreSQL,
@@ -462,7 +476,7 @@ deadline is due. Semantics are in `docs/commons/state-machine.md` and
 
 ### Shared social contacts and contact-based exclusions
 
-**Status:** Provider-independent shared contacts are implemented behind disabled defaults. Client integrations and contact-based exclusions are deferred.
+**Status:** Provider-independent shared contacts are implemented in the backend behind disabled defaults. Web implements three client sources behind default-off provider flags: Google Contacts (People API), the browser Contact Picker and local vCard import (see reals-web `docs/deployment.md#shared-contact-providers`). Remaining: iOS validation of the Web sources (P3.15 iOS vCard/Contact Picker integration is deferred), native Android contact integration, contact-based exclusions, phone ownership verification and the production release gates below.
 
 **Product goals**
 
@@ -500,11 +514,11 @@ Treat this as an independent feature sharing the contact normalization infrastru
 
 Use a common backend contract and shared product semantics regardless of the import source.
 
-Candidate sources:
-- Browser Contact Picker API where supported, primarily Chrome Android.
-- Google People API with minimal read-only OAuth scope, potentially covering iOS, Android and desktop browsers.
-- Native Android contact selection when Android production work resumes.
-- Optional user-selected vCard import as a compatibility fallback, subject to usability and privacy review.
+Sources and current client status (2026-12, from reals-web `32b0a39` and reals-app `83e4ef7` source):
+- Browser Contact Picker API where supported, primarily Chrome Android — implemented in Web (`VITE_CONTACT_PICKER_ENABLED`, default off).
+- Google People API with minimal read-only OAuth scope, potentially covering iOS, Android and desktop browsers — implemented in Web (`VITE_GOOGLE_CONTACTS_ENABLED`, default off); OAuth approval, third-party data policies and iOS coverage still need validation.
+- Optional user-selected vCard import as a compatibility fallback — implemented in Web (`VITE_VCARD_CONTACTS_ENABLED`, default off); iOS validation pending.
+- Native Android contact selection — not implemented; Android does not consume the shared-contacts API yet.
 
 Prefer browser capability detection over platform-specific product implementations.
 
