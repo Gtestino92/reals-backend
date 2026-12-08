@@ -25,8 +25,11 @@ data.
   do not point DEV at production media.
 - Prefer separate DEV Sightengine credentials when available. If the provider
   account is shared, keep DEV uploads limited to disposable test media.
-- Store all secrets in the runtime secret store or `/etc/reals/backend.env`.
-  Never commit credentials or paste reusable tokens into repository files.
+- Store all secrets in the runtime secret store: Railway service variables for
+  the current DEV environment ([dev-deployment.md](dev-deployment.md)), or
+  `/etc/reals/backend.env` on a host deployed with the alternative
+  [AWS runbook](aws-dev-deployment.md). Never commit credentials or paste
+  reusable tokens into repository files.
 
 ## Backend Startup
 
@@ -136,7 +139,13 @@ Pass evidence:
 
 Preconditions:
 
-- Hosted DEV uses a real DEV bucket. For native AWS S3, prefer:
+- Hosted DEV uses a real private DEV bucket. The current Railway DEV
+  environment uses Cloudflare R2 with `STORAGE_S3_ENDPOINT`,
+  `STORAGE_S3_PRESIGNED_URL_ENDPOINT`, `STORAGE_S3_REGION=auto`, static
+  credentials and `STORAGE_S3_READ_URL_MODE=PRESIGNED`; see
+  [dev-deployment.md](dev-deployment.md#application-media-storage-cloudflare-r2).
+- For a host deployed with the alternative AWS runbook and native Amazon S3,
+  prefer:
 
 ```text
 STORAGE_S3_CREDENTIALS_MODE=DEFAULT_CHAIN
@@ -146,9 +155,8 @@ STORAGE_S3_PATH_STYLE_ACCESS_ENABLED=false
 STORAGE_S3_READ_URL_MODE=PRESIGNED
 ```
 
-- For R2 or hosted MinIO, use the matching `STORAGE_S3_ENDPOINT`,
-  `STORAGE_S3_PRESIGNED_URL_ENDPOINT`, static credentials and private bucket
-  configuration.
+- For hosted MinIO, use the matching endpoints, static credentials and private
+  bucket configuration.
 
 Actions:
 
@@ -262,8 +270,15 @@ Pass evidence:
 
 Preconditions:
 
-- `BACKOFFICE_ADMIN_EMAILS` contains the verified Firebase email for the DEV
-  admin user.
+- The DEV administrator satisfies the full
+  [administrative authentication](admin-auth.md) boundary: allowlisted UID
+  (`BACKOFFICE_ADMIN_UIDS`) and verified email (`BACKOFFICE_ADMIN_EMAILS`),
+  Google sign-in, a verified App Check token from an allowlisted Web App ID
+  (`BACKOFFICE_ALLOWED_WEB_APP_IDS`) and a current TOTP grant
+  (`X-Reals-Admin-Grant`). `/api/local-dev/**` job triggers used in this
+  checklist also need the
+  [Railway Dev remote tooling](dev-deployment.md#railway-dev-remote-tooling)
+  settings.
 - Test users are disposable and have active engagements where containment needs
   to be observed.
 

@@ -9,14 +9,15 @@ src/test/kotlin/com/reals/backend/integration
 The normal suite uses Spring Boot integration tests with the `test` profile and
 H2 in-memory PostgreSQL compatibility mode. It does not require Docker.
 
-PostgreSQL-specific verification is explicit:
+PostgreSQL-specific verification is explicit and, like every local run, focused
+on the affected classes (see [Running Tests](#running-tests)):
 
 ```bash
-./mvnw -Ppostgres-it verify
+./mvnw -Dtest=<AffectedPostgresIT> test
 ```
 
-That profile uses Testcontainers with `postgres:16-alpine`, runs real Flyway
-migrations, validates the JPA schema with `ddl-auto=validate`, and fails when
+PostgreSQL tests use Testcontainers with `postgres:16-alpine`, run real Flyway
+migrations, validate the JPA schema with `ddl-auto=validate`, and fail when
 the explicitly requested PostgreSQL environment cannot run. The PostgreSQL
 suite is targeted rather than exhaustive.
 
@@ -184,27 +185,38 @@ tokens while recording bounded diagnostics. In `ENFORCED` it returns stable
 
 ## Running Tests
 
+Local runs are always focused. Follow the testing rules in the repository
+`AGENTS.md`:
+
+- Never run unfiltered `./mvnw test` or `./mvnw clean test`, and do not run
+  `clean` as routine validation.
+- Run only the exact affected test classes or methods with `-Dtest`.
+- If a complete-suite run is genuinely required, leave it to CI or ask the
+  developer to run it.
+
 From a shell with Java configured:
 
 ```text
-.\mvnw.cmd test
+./mvnw -Dtest=ChatControllerIntegrationTest test
+./mvnw "-Dtest=ChatControllerIntegrationTest#<method>" test
+./mvnw -DskipTests compile
 ```
 
-Use `.\mvnw test` on Unix-like shells.
+On Windows use `.\mvnw.cmd` with the same arguments.
 
-For the mutual-exit chat-locking change, focused chat integration tests passed
-locally and the full Maven test suite was run by the user with `.\mvnw.cmd test`
-and passed.
+`-Dtest` overrides the Surefire excludes, so PostgreSQL classes (`*PostgresIT`,
+`*Postgres*IntegrationTest` and the two migration tests) also run through
+`-Dtest=<Class> test` when Docker is available. The `postgres-it` profile adds
+them to Failsafe; combine it with filters, for example
+`./mvnw -Ppostgres-it -Dtest=<UnitTest> -Dit.test=<PostgresIT> verify`. An
+unfiltered `-Ppostgres-it verify` runs the whole Surefire suite as well, so it
+is a complete-suite run.
 
-Run the explicit PostgreSQL profile only when Docker is available:
+Historical note: for the mutual-exit chat-locking change, the developer ran
+the full Maven suite once locally and it passed. That was an explicit developer
+decision, not routine validation.
 
-```text
-.\mvnw.cmd -Ppostgres-it verify
-```
-
-Use `./mvnw -Ppostgres-it verify` on Unix-like shells.
-
-The current PostgreSQL profile covers targeted production-readiness checks:
+The PostgreSQL classes cover targeted production-readiness checks:
 
 - Home query-count shape on real PostgreSQL.
 - Bounded chat-message initial and incremental reads, including UUID tie-break pagination and V30 index presence.
@@ -212,8 +224,10 @@ The current PostgreSQL profile covers targeted production-readiness checks:
 - Concurrent activation of one available second chat.
 - Concurrent Firebase provisioning with PostgreSQL unique constraints.
 
-GitHub Actions also runs `./mvnw test` on pull requests and pushes to
-`master` or `development`.
+The full regression suite runs in CI: GitHub Actions runs `./mvnw test` on
+pull requests and pushes to `master` or `development`. Surefire excludes the
+PostgreSQL classes listed above, so CI does not run them; run the affected ones
+locally with Docker when a change touches PostgreSQL-specific behavior.
 
 ## CI Gates
 

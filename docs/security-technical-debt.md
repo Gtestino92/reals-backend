@@ -15,12 +15,22 @@ Web observations are read-only snapshots, not a full Web audit; Android and live
 production infrastructure were not audited. Potential risks below require
 investigation and must not be reported as confirmed vulnerabilities.
 
+December 2026 status review: source-only re-check against backend `b7c359d`,
+Web `32b0a39` and Android `83e4ef7`. Entries marked "Source update (2026-12)"
+record controls now present in source. No deployed environment was inspected,
+so no acceptance criterion below is newly claimed as verified. Web-specific
+detail is owned by the Web repository's own security register.
+
 ## 1. Web CSP And Browser Security Headers
 
 - Priority: P1.
 - Component: reals-web; Web hosting/reverse proxy.
-- Evidence/status: NOT STARTED. Web Vite configuration was reviewed for proxy
+- Evidence/status: PARTIAL. Web Vite configuration was reviewed for proxy
   compatibility only; deployed CSP/header coverage was not verified.
+  Source update (2026-12): Web `public/_headers` sets `X-Content-Type-Options`,
+  `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` and a
+  `Content-Security-Policy-Report-Only` policy for the DEV Pages origin.
+  Enforcement and deployed-response verification remain.
 - Risk: potential script execution or framing exposure if browser defenses are
   absent; no exploitable injection or missing deployed header is established.
 - Proposal: inventory deployed headers, define CSP from actual resource origins,
@@ -36,6 +46,11 @@ investigation and must not be reported as confirmed vulnerabilities.
 - Component: Web/backend ingress and deployment configuration.
 - Evidence/status: NOT STARTED for this deployment-wide verification. Local
   Compose intentionally uses HTTP; this does not establish production exposure.
+  Source update (2026-12): the backend CORS allowlist exists
+  (`ApiCorsConfiguration`, `REALS_CORS_ALLOWED_ORIGINS`; HTTPS exact origins
+  only, startup rejects wildcards, paths and HTTP origins, no credentials).
+  Railway DEV and Pages DEV use HTTPS origins. Production origins, HSTS and
+  deployed preflight checks remain.
 - Risk: potential interception, downgrade or unintended cross-origin access if
   deployed transport/origin policy is misconfigured.
 - Proposal: inventory TLS termination and redirects; validate explicit production
@@ -63,9 +78,11 @@ investigation and must not be reported as confirmed vulnerabilities.
 
 - Priority: P1.
 - Component: reals-web authentication/session lifecycle.
-- Evidence/status: PARTIAL. Read-only review of Web `src/auth/firebase.ts`
-  confirms Firebase `browserLocalPersistence` and SDK sign-out. This is an
-  explicit persistence choice, not evidence of token theft or insecure storage.
+- Evidence/status: PARTIAL. Source update (2026-12): Web `src/auth/firebase.ts`
+  defaults to `browserSessionPersistence` and switches to
+  `browserLocalPersistence` only for an explicit keep-signed-in choice, with SDK
+  sign-out. This is an explicit persistence choice, not evidence of token theft
+  or insecure storage. The threat model and acceptance tests remain.
 - Risk: potential session theft/reuse on shared devices or after script compromise.
 - Proposal: document trust boundaries, persistence choice and session lifetime;
   evaluate shared-device behavior, sign-out, revocation and multi-tab handling.
@@ -94,8 +111,9 @@ investigation and must not be reported as confirmed vulnerabilities.
 - Component: reals-web Firebase setup; backend App Check; Firebase console.
 - Evidence/status: PARTIAL across components. Backend verifier/filter and focused
   tests exist; [App Check boundary](security-mvp.md#firebase-app-check-boundary)
-  is documented. Reviewed Web auth setup does not initialize Web App Check;
-  deployed Web attestation/enforcement was not verified.
+  is documented. Source update (2026-12): Web `src/auth/appCheck.ts`
+  initializes App Check with a reCAPTCHA provider (local debug opt-in only) and
+  forwards tokens. Deployed Web attestation/enforcement was not verified.
 - Risk: potential automated/unofficial client abuse; App Check does not replace
   authentication, authorization or rate limiting.
 - Proposal: choose/configure a Web provider, send App Check tokens, handle
@@ -111,6 +129,10 @@ investigation and must not be reported as confirmed vulnerabilities.
 - Evidence/status: PARTIAL. Backend `.github/workflows/ci.yml` has Trivy image
   scans and high-severity PR dependency review. Compose still uses MinIO `latest`
   tags; workflow actions include version tags. No vulnerable version is asserted.
+  Source update (2026-12): Web has Dependabot, CodeQL and dependency-audit
+  workflows. The backend repository has no Dependabot configuration file;
+  backend CodeQL relies on GitHub default setup (repository setting, not
+  verified here).
 - Risk: potential vulnerable dependencies or mutable upstream artifacts.
 - Proposal: inventory existing gates across repos, automate updates/scans, review
   digest/SHA pinning, SBOM/provenance and exception/patch ownership.
@@ -154,6 +176,17 @@ authorization read can overlap transmission of an already built response.
 Storage retention and administrative evidence remain available under their
 existing policies.
 
+### Open authorization decision
+
+- **Scheduling history after block or closure.** Connection detail,
+  negotiation and proposal GETs remain participant-readable after a block or
+  closure and expose participant IDs, scheduling deadlines, the confirmed time
+  and historical proposed times. Historical meeting times are sensitive after a
+  block. A retention/product decision on which fields former participants keep
+  is required before narrowing these reads; then add response-shape regressions
+  for the closed and blocked states. No contract change has been made.
+  (Source: phase-1 assessment; still current in `ConnectionController`.)
+
 ## 9. Rate Limiting Behind Trusted Reverse Proxies
 
 - **Medium, shared proxy buckets.** The repository previously used the socket
@@ -170,8 +203,8 @@ existing policies.
 - **Deferred activation.** Railway documents `X-Real-IP` at its public edge.
   Service metadata does not establish stable trusted socket peers or overwrite
   behavior on all routes. Leave the allowlist empty until that is verified.
-  Verify the independent AWS ingress before enabling its dedicated password-reset
-  or persistent provisioning quotas. Multi-replica enforcement remains a
+  On the documented AWS path, verify its Nginx ingress independently before
+  enabling the dedicated password-reset or persistent provisioning quotas. Multi-replica enforcement remains a
   production follow-up if deployment changes.
   [Ingress verification](security-mvp.md#client-ip-verification-gap-and-activation-prerequisite)
 
@@ -184,6 +217,14 @@ existing policies.
   backfill. Hosted R2/CDN verification, client cache isolation, hosted log
   redaction and issued-URL revocation remain separate follow-ups.
   [Storage rollout and operator procedure](storage-r2-configuration.md#rollout-and-existing-objects)
+  Source update (2026-12): successful participant history reads emit
+  `X-Reals-Counterpart-Audio-Access`, and both clients consume it to retire
+  counterpart audio after a block (Web `src/auth/api.ts`; Android
+  `ChatRepository.kt`, `ParticipantChatHistory.kt`). Runtime/device validation
+  of that client reconciliation is not established. Android
+  `ProfilePhotoCacheKeys.kt` cache keys strip the signed query and omit account
+  identity; cross-account cache reuse is a potential risk, unverified on a
+  device. [Phase-2 assessment](media-security-assessment-phase2.md)
 - Risk: potential bearer-URL disclosure or access beyond the intended cache window.
 - Proposal: review TTLs, response/referrer/cache policies, analytics/log redaction
   and client persistence; document revocation limitations for already-issued URLs.
@@ -198,6 +239,9 @@ existing policies.
 - Component: reals-web future/current PWA and browser caches.
 - Evidence/status: NOT STARTED. Service Worker registration and offline cache
   behavior were not audited; this does not assert that a worker currently exists.
+  Source update (2026-12): no service-worker registration, Cache Storage or
+  IndexedDB use was found in Web `src`, and the report-only CSP sets
+  `worker-src 'none'`. This is a source search, not the required audit.
 - Risk: conditional persistence of private content across logout/account changes.
 - Proposal: inventory workers/caches, classify offline data, exclude credentials
   and private responses by default; design update/logout/account-switch cleanup.
@@ -256,8 +300,11 @@ existing policies.
 ## Administrative MFA integration follow-up
 
 Backend Google + TOTP grants replace email-only ADMIN derivation; see [runbook](admin-auth.md).
-Web App Check initialization, Google reauthentication UX, in-memory grant handling and explicit
-logout revocation remain separate Web work. No backend bypass accommodates that unfinished work.
+Source update (2026-12): Web App Check initialization, Google reauthentication, in-memory grant
+handling and revoke-on-leave/logout are implemented in Web source (`src/auth/appCheck.ts`,
+`src/admin/access.ts`, `src/auth/session.ts`); deployed-browser validation remains. Client
+obligations are in [admin-auth.md](admin-auth.md#web-client-integration-requirements). No backend
+bypass exists.
 Actuator info/metrics are denied. Hosted Dev tooling requires explicit enablement and the same verified administrative credentials.
 Operational gates: verify real Firebase revocation, Web attestation, synchronized secret rollout,
 trusted client-IP attribution, and retention execution in the deployment. No physical-device identity

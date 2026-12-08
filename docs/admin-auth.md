@@ -36,13 +36,13 @@ info/metrics are explicitly denied. The hosted Dev rollout checklist is in
 | BACKOFFICE_ADMIN_UIDS | empty | Exactly one current Firebase UID; comma syntax, at most one entry |
 | BACKOFFICE_ADMIN_EMAILS | empty | Exactly one verified token email, case normalized |
 | BACKOFFICE_ALLOWED_WEB_APP_IDS | empty | Explicit Firebase Web App IDs |
-| ADMIN_MFA_TOTP_SECRET | empty | Canonical uppercase unpadded Base32, 20?80 decoded bytes; generate randomly |
-| ADMIN_MFA_SECRET_VERSION | empty | Required with secret; 1?64 letters, digits, dot, underscore or hyphen |
-| ADMIN_MFA_GRANT_TTL_SECONDS | 900 | Absolute lifetime, 1?900 seconds |
-| ADMIN_MFA_MAX_FAILED_ATTEMPTS | 5 | 1?20 failures per window |
-| ADMIN_MFA_FAILURE_WINDOW_SECONDS | 600 | Fixed attempt window, 1?86400 seconds |
-| ADMIN_MFA_LOCKOUT_SECONDS | 900 | Temporary lockout, 1?86400 seconds |
-| ADMIN_MFA_MAX_AUTH_AGE_SECONDS | 300 | Verified authentication age for issuance, 1?300 seconds |
+| ADMIN_MFA_TOTP_SECRET | empty | Canonical uppercase unpadded Base32, 20 to 80 decoded bytes; generate randomly |
+| ADMIN_MFA_SECRET_VERSION | empty | Required with secret; 1 to 64 letters, digits, dot, underscore or hyphen |
+| ADMIN_MFA_GRANT_TTL_SECONDS | 900 | Absolute lifetime, 1 to 900 seconds |
+| ADMIN_MFA_MAX_FAILED_ATTEMPTS | 5 | 1 to 20 failures per window |
+| ADMIN_MFA_FAILURE_WINDOW_SECONDS | 600 | Fixed attempt window, 1 to 86400 seconds |
+| ADMIN_MFA_LOCKOUT_SECONDS | 900 | Temporary lockout, 1 to 86400 seconds |
+| ADMIN_MFA_MAX_AUTH_AGE_SECONDS | 300 | Verified authentication age for issuance, 1 to 300 seconds |
 
 Empty allowlists or secret disable administration without changing USER behavior. Invalid
 nonempty secret, version, numeric limits, multiple identities or non-Web IDs fail startup.
@@ -171,6 +171,27 @@ change record in the operational audit system as well. Factor changes are record
 on synchronization, without secrets. Application success, grant issuance, first failure per window,
 threshold lockout and first revocation use existing audit_events. Repeated lockout/revoke calls do
 not flood audit history. No OTP, token/hash, headers, email, IP or request bodies are event metadata.
+
+## Web client integration requirements
+
+The HTTP contract (endpoints, headers, error codes) is in
+[commons/api.md](commons/api.md#administrative-authentication). Client obligations that the
+backend relies on:
+
+- Use Google sign-in with recent authentication (under five minutes at issuance) and a real
+  verified Web App Check token whose Web App ID is in both `FIREBASE_APP_CHECK_ALLOWED_APP_IDS`
+  and `BACKOFFICE_ALLOWED_WEB_APP_IDS`. Android App IDs cannot authorize administration.
+- Keep grants only in memory: never in URLs, cookies, local/session storage, service-worker
+  caches, analytics or logs. Firebase ID-token refresh neither renews nor extends a grant; a
+  changed authentication context needs a new TOTP verification.
+- Before logout or leaving administration, call revoke, then discard the grant even if the call
+  fails. Logout alone does not revoke; absolute expiry is only a safeguard.
+- Do not retry `ADMIN_MFA_INVALID_CODE` automatically. Honor `Retry-After` on
+  `ADMIN_MFA_RATE_LIMITED`; retry `ADMIN_AUTHENTICATION_UNAVAILABLE` only with backoff.
+
+Web source (`reals-web` `src/admin/access.ts`, `src/auth/api.ts`, `src/auth/session.ts`)
+implements verification, the grant header and revoke-on-leave. Deployed-browser validation of
+attestation, reauthentication and revocation remains a manual operator check.
 
 ## Validation and local testing
 
