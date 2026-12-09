@@ -1,8 +1,13 @@
 package com.reals.backend.integration.postgres
 
+import com.reals.backend.domain.AuditAggregateType
+import com.reals.backend.domain.AuditEventType
 import com.reals.backend.domain.ChatEndReason
+import com.reals.backend.domain.ChatExitRequestStatus
 import com.reals.backend.domain.ChatMessageReactionType
 import com.reals.backend.domain.ChatStatus
+import com.reals.backend.domain.EngagementType
+import com.reals.backend.domain.MatchState
 import com.reals.backend.domain.SecondChatResolutionRequestStatus
 import com.reals.backend.service.SecondChatConversationLifecycleService.CompletionDecision
 import com.reals.backend.service.SecondChatConversationLifecycleService.CompletionDecisionResult
@@ -34,8 +39,8 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 
 /**
- * C01 on real PostgreSQL: HTTP-write lifecycle operations must read the authoritative clock only
- * after the Chat row lock is granted. Each test commits a fixture, holds the Chat lock in another
+ * C01 on real PostgreSQL: HTTP-write lifecycle operations, including First Chat ordinary exits,
+ * must read the authoritative clock only after the Chat row lock is granted. Each test commits a fixture, holds the Chat lock in another
  * transaction, starts the operation without an explicit clock, waits until PostgreSQL reports it
  * blocked on the lock (`pg_locks.granted = false`), then moves the controlled clock past a
  * deadline and releases the lock. Fixture deadlines are minutes ahead of wall time, so an
@@ -177,6 +182,116 @@ class ChatLifecycleClockAfterLockPostgresIT : PostgresITBase() {
         assertEquals(ChatEndReason.SECOND_CHAT_PARTNER_INACTIVITY, chat.endedReason)
         assertTrue(secondChatResolutionRequestRepository.findAll().isEmpty())
     }
+
+    @Test
+    fun `first chat unilateral cancellation that obtains the lock after inactivity is due is rejected side-effect free`() {
+        // Inactivity is due one minute after wall time; the absolute timeout ten minutes after.
+        val fixture = firstChatFixture(startedMinutesAgo = 4)
+        val after = fixture.inactivityDeadline.plusSeconds(1)
+
+        val outcome = crossDeadlineWhileWaitingForChatLock(fixture.chatId, fixture.wallNow, after) {
+            chatExitService.cancelChatUnilaterally(fixture.chatId, fixture.userAId)
+        }
+
+        val error = outcome.exceptionOrNull() as DomainConflictException
+        assertEquals(DomainErrorCode.CHAT_ABANDONED, error.code)
+        val chat = chatRepository.findById(fixture.chatId).orElseThrow()
+        assertEquals(ChatStatus.ACTIVE, chat.status)
+        assertNull(chat.endedAt)
+        assertTrue(chatExitRequestRepository.findByChatIdOrderByCreatedAtDesc(fixture.chatId).isEmpty())
+        assertEquals(0, chatEndedAuditCount(fixture.chatId))
+        assertEquals(MatchState.CHAT_ACTIVE, matchRepository.findById(fixture.matchId).orElseThrow().state)
+        assertEquals(1, lockRepository.countByUserIdAndEngagementType(fixture.userAId, EngagementType.MATCH))
+        assertTrue(userReliabilityEventRepository.findAll().none { it.relatedChatId == fixture.chatId })
+
+        // The canonical lifecycle path, not the exit, persists the due inactivity outcome.
+        assertTrue(chatLifecycleService.processFirstChatDeadline(fixture.chatId, after))
+        val resolved = chatRepository.findById(fixture.chatId).orElseThrow()
+        assertEquals(ChatStatus.ABANDONED, resolved.status)
+        assertEquals(ChatEndReason.INACTIVITY_TIMEOUT, resolved.endedReason)
+        assertEquals(1, chatEndedAuditCount(fixture.chatId))
+    }
+
+    @Test
+    fun `first chat mutual cancellation request that obtains the lock before inactivity is stamped with the post-lock clock`() {
+        val fixture = firstChatFixture(startedMinutesAgo = 4)
+        val after = fixture.inactivityDeadline.minusSeconds(1)
+
+        val result = crossDeadlineWhileWaitingForChatLock(fixture.chatId, fixture.wallNow, after) {
+            chatExitService.requestMutualCancellationWithResult(fixture.chatId, fixture.userAId)
+        }.getOrThrow()
+
+        assertTrue(result.created)
+        val request = chatExitRequestRepository.findById(result.exitRequest.id).orElseThrow()
+        assertEquals(ChatExitRequestStatus.PENDING, request.status)
+        assertEquals(after.toInstant(), request.createdAt.toInstant())
+        assertEquals(ChatStatus.ACTIVE, chatRepository.findById(fixture.chatId).orElseThrow().status)
+    }
+
+    @Test
+    fun `first chat mutual timeout that obtains the lock at its request deadline is accepted at the post-lock clock`() {
+        // Inactivity is due four minutes after wall time, well after the 20-second request deadline.
+        val fixture = firstChatFixture(startedMinutesAgo = 1)
+        controlledInstant.set(fixture.wallNow.toInstant())
+        val pending = chatExitService.requestMutualCancellation(fixture.chatId, fixture.userAId)
+        assertEquals(fixture.wallNow.toInstant(), pending.createdAt.toInstant())
+        val requestDeadline = fixture.wallNow.plusSeconds(20)
+
+        val outcome = crossDeadlineWhileWaitingForChatLock(fixture.chatId, requestDeadline.minusSeconds(1), requestDeadline) {
+            chatExitService.timeoutMutualCancellation(fixture.chatId, pending.id, fixture.userAId)
+        }.getOrThrow()
+
+        assertEquals(ChatExitRequestStatus.TIMED_OUT, outcome.exitRequest.status)
+        val request = chatExitRequestRepository.findById(pending.id).orElseThrow()
+        assertEquals(ChatExitRequestStatus.TIMED_OUT, request.status)
+        assertEquals(requestDeadline.toInstant(), request.resolvedAt?.toInstant())
+        val chat = chatRepository.findById(fixture.chatId).orElseThrow()
+        assertEquals(ChatStatus.CANCELLED, chat.status)
+        assertEquals(ChatEndReason.MUTUAL_CANCEL, chat.endedReason)
+        assertEquals(requestDeadline.toInstant(), chat.endedAt?.toInstant())
+        assertEquals(MatchState.CHAT_REJECTED, matchRepository.findById(fixture.matchId).orElseThrow().state)
+    }
+
+    private data class FirstChatFixture(
+        val matchId: UUID,
+        val chatId: UUID,
+        val userAId: UUID,
+        val userBId: UUID,
+        val wallNow: OffsetDateTime,
+        val inactivityDeadline: OffsetDateTime
+    )
+
+    /**
+     * Committed active First Chat without messages that started [startedMinutesAgo] minutes before
+     * a whole-second wall time, so inactivity is due `5 - startedMinutesAgo` minutes after it; the
+     * absolute timeout is ten minutes after wall time.
+     */
+    private fun firstChatFixture(startedMinutesAgo: Long): FirstChatFixture {
+        val wallNow = OffsetDateTime.now().withNano(0)
+        return TransactionTemplate(manager).execute {
+            val s = createMatchWithFirstChat("clock-after-lock-exit")
+            val chat = chatRepository.findById(s.firstChatId).orElseThrow()
+            chat.startedAt = wallNow.minusMinutes(startedMinutesAgo)
+            chat.timeoutAt = wallNow.plusMinutes(10)
+            chat.lastMessageAt = null
+            chatRepository.saveAndFlush(chat)
+            FirstChatFixture(
+                matchId = s.matchId,
+                chatId = s.firstChatId,
+                userAId = s.userAId,
+                userBId = s.userBId,
+                wallNow = wallNow,
+                inactivityDeadline = chat.startedAt.plusMinutes(5)
+            )
+        }!!
+    }
+
+    private fun chatEndedAuditCount(chatId: UUID): Int =
+        auditEventRepository.findAll().count {
+            it.eventType == AuditEventType.CHAT_ENDED &&
+                it.aggregateType == AuditAggregateType.CHAT &&
+                it.aggregateId == chatId
+        }
 
     private data class InactivityFixture(
         val connectionId: UUID,

@@ -20,19 +20,40 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito
 import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import java.time.Clock
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Corrective lifecycle coverage (R01-R07): First Chat scheduler revalidation, canonical
  * Second Chat precedence against business deadlines, message admission at exact boundaries and
- * HEART as a non-activity write. All clocks are explicit; no test sleeps. Commit-boundary
- * behaviour over HTTP is covered by `ChatLifecycleCommitBoundaryIntegrationTest`.
+ * HEART as a non-activity write. All clocks are explicit; no test sleeps. Services that read the
+ * application [Clock] (ordinary exits) are driven by the controlled clock below; it falls back to
+ * wall time only for tests that pass explicit timestamps instead. Commit-boundary behaviour over
+ * HTTP is covered by `ChatLifecycleCommitBoundaryIntegrationTest`.
  */
 @TestPropertySource(properties = ["user-reliability.enabled=true"])
 class ChatLifecycleCorrectiveIntegrationTest : BaseIT() {
+
+    @MockitoBean
+    private lateinit var clock: Clock
+
+    private val controlledInstant = AtomicReference<Instant?>(null)
+
+    @BeforeEach
+    fun configureClock() {
+        controlledInstant.set(null)
+        Mockito.`when`(clock.zone).thenReturn(ZoneOffset.UTC)
+        Mockito.`when`(clock.instant()).thenAnswer { controlledInstant.get() ?: Instant.now() }
+    }
 
     // ---------------------------------------------------------------- First Chat (R01 / R02)
 
@@ -541,8 +562,12 @@ class ChatLifecycleCorrectiveIntegrationTest : BaseIT() {
     @Test
     fun `first chat ordinary exit actions cannot override a due inactivity outcome`() {
         val setup = createMatchWithFirstChat("corrective-exit-inactivity")
+        val start = pinFirstChatStart(setup.firstChatId)
+        setClock(start.plusSeconds(10))
         val pending = chatExitService.requestMutualCancellation(setup.firstChatId, setup.userAId)
-        makeFirstChatInactivityDue(setup.firstChatId)
+        // Inactivity (start + 5min) is due; the absolute timeout (start + 15min) is not.
+        val inactivityDeadline = start.plusMinutes(5)
+        setClock(inactivityDeadline)
 
         val actions: List<() -> Unit> = listOf(
             { chatExitService.requestMutualCancellation(setup.firstChatId, setup.userAId) },
@@ -564,30 +589,36 @@ class ChatLifecycleCorrectiveIntegrationTest : BaseIT() {
         assertEquals(0, userReliabilityEventRepository.findAll().count { it.relatedChatId == setup.firstChatId })
 
         // A pending mutual cancellation does not pause inactivity: the canonical outcome applies.
-        assertTrue(chatLifecycleService.processFirstChatDeadline(setup.firstChatId, OffsetDateTime.now()))
+        assertTrue(chatLifecycleService.processFirstChatDeadline(setup.firstChatId, inactivityDeadline))
         val chat = chatRepository.findById(setup.firstChatId).orElseThrow()
         assertEquals(ChatStatus.ABANDONED, chat.status)
         assertEquals(ChatEndReason.INACTIVITY_TIMEOUT, chat.endedReason)
+        assertEquals(inactivityDeadline.toInstant(), chat.endedAt?.toInstant())
     }
 
     @Test
     fun `first chat exit before the inactivity deadline keeps unilateral cancellation semantics`() {
         val setup = createMatchWithFirstChat("corrective-exit-before-deadline")
-        chatRepository.findById(setup.firstChatId).orElseThrow().let {
-            it.startedAt = OffsetDateTime.now().minusMinutes(4)
-            chatRepository.saveAndFlush(it)
-        }
+        val start = pinFirstChatStart(setup.firstChatId)
+        // Immediately before the inactivity deadline (start + 5min), by the service clock only.
+        val now = start.plusMinutes(5).minusNanos(1_000)
+        setClock(now)
 
         val outcome = chatExitService.cancelChatUnilaterally(setup.firstChatId, setup.userAId)
 
         assertEquals(ChatStatus.CANCELLED, outcome.chat.status)
         assertEquals(ChatEndReason.UNILATERAL_CANCEL, outcome.chat.endedReason)
+        assertEquals(now.toInstant(), outcome.chat.endedAt?.toInstant())
+        assertEquals(now.toInstant(), outcome.exitRequest.resolvedAt?.toInstant())
     }
 
     @Test
     fun `first chat safety cancellation stays available after inactivity is due`() {
         val setup = createMatchWithFirstChat("corrective-exit-safety")
-        makeFirstChatInactivityDue(setup.firstChatId)
+        val start = pinFirstChatStart(setup.firstChatId)
+        // Inactivity was due at start + 5min; the absolute timeout (start + 15min) is not.
+        val now = start.plusMinutes(6)
+        setClock(now)
 
         val outcome = chatExitService.cancelChatForSafety(
             chatId = setup.firstChatId,
@@ -597,14 +628,24 @@ class ChatLifecycleCorrectiveIntegrationTest : BaseIT() {
 
         assertEquals(ChatStatus.CANCELLED, outcome.chat.status)
         assertEquals(ChatEndReason.SAFETY_REPORT, outcome.chat.endedReason)
+        assertEquals(now.toInstant(), outcome.chat.endedAt?.toInstant())
     }
 
-    private fun makeFirstChatInactivityDue(chatId: UUID) {
+    /**
+     * Pins an active First Chat to a whole-second start with no message and the absolute timeout
+     * at start + 15min, so inactivity is due at start + 5min. Returns the start.
+     */
+    private fun pinFirstChatStart(chatId: UUID): OffsetDateTime {
         val chat = chatRepository.findById(chatId).orElseThrow()
-        chat.startedAt = OffsetDateTime.now().minusMinutes(6)
+        val start = chat.startedAt.withNano(0)
+        chat.startedAt = start
+        chat.timeoutAt = start.plusMinutes(15)
         chat.lastMessageAt = null
         chatRepository.saveAndFlush(chat)
+        return start
     }
+
+    private fun setClock(now: OffsetDateTime) = controlledInstant.set(now.toInstant())
 
     private fun mutualCompletionReady(): SecondFixture {
         val setup = createActiveSecondChat()

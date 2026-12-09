@@ -241,31 +241,22 @@ clock-after-lock for reactions, completion requests/decisions and inactivity
 claims, one canonical earliest-deadline First Chat outcome for jobs and message
 writes, and side-effect-free rejection of First Chat ordinary exits once a
 deadline is due. Semantics are in `docs/commons/state-machine.md` and
-`docs/configuration.md#lifecycle-deadline-lanes-b1`. Remaining:
+`docs/configuration.md#lifecycle-deadline-lanes-b1`.
 
-- **Residual ordinary-exit deadline precedence.** Identified from source:
-  `ChatExitService.validateOrdinaryExitWindow` checks the absolute timeout
-  (`validateActiveChatWindow`) before the canonical earliest-due check
-  (`ChatLifecycleService.validateActiveChatWindowSideEffectFree`). When First
-  Chat inactivity fell due before `timeoutAt` and both are now due, an ordinary
-  exit is rejected with `CHAT_EXPIRED` although the canonical outcome the
-  scheduler persists is inactivity (`ABANDONED`, `CHAT_ABANDONED`). The
-  rejection is side-effect free; only the error code disagrees with the state
-  machine. `ChatExitService` also reads `OffsetDateTime.now()` instead of the
-  injected `Clock`, and the client-triggered mutual-cancellation timeout reads
-  a second timestamp. Align the exit path with the canonical outcome and the
-  clock-after-lock rule, with tests immediately before, at and after each
-  deadline and at their tie.
+The B1-R follow-up (branch `fix/first-chat-exit-deadline-consistency`, not yet
+merged or deployed) closes the residual ordinary-exit item: First Chat ordinary
+exits are admitted only by the canonical earliest-due resolver, so inactivity
+that fell due first now returns `CHAT_ABANDONED` instead of `CHAT_EXPIRED`, and
+a persisted `ABANDONED` First Chat also returns `CHAT_ABANDONED` on these
+endpoints (Second Chat and safety mappings are unchanged). Each exit reads the
+injected `Clock` once after the Chat lock and uses that timestamp for admission,
+the mutual-cancellation request deadline, request and termination stamps and
+the unilateral-close reliability thresholds. Real lock-wait coverage is in
+`ChatLifecycleClockAfterLockPostgresIT`. No backend B1 lifecycle item remains
+open in this section.
 
 ### Test reliability
 
-- **B1 timestamp-sensitive test.** Identified from source:
-  `ChatLifecycleCorrectiveIntegrationTest` "first chat exit before the
-  inactivity deadline keeps unilateral cancellation semantics" sets
-  `startedAt` four minutes before wall-clock now against the five-minute
-  inactivity threshold, and the exit service reads the wall clock. It depends on
-  elapsed real time. Move it to an explicit clock together with the residual
-  exit fix above.
 - **Unexplained visual-fixture failures.** The phase-1 authorization
   assessment recorded a first-write `409` in an existing duplicate
   personal-message test and a block-history test stopping during visual fixture
@@ -274,9 +265,15 @@ deadline is due. Semantics are in `docs/commons/state-machine.md` and
   timing changes. [Assessment](authorization-assessment-phase1.md)
 - **`ChatMessageReactionIntegrationTest` reliability.** An earlier review
   flagged this class for a reliability follow-up; its failure mode is not
-  recorded in this repository. When it next fails, record the test method,
-  environment and failure, and review it for wall-clock or ordering
-  dependence before adding retries.
+  recorded in this repository. B1-R source review found one ordering
+  dependence: "aged out unreacted message is rejected" ordered three
+  consecutive wall-clock sends, equal `sentAt` values order by random message
+  id, and on the developer's Windows JDK 21 `OffsetDateTime.now()` advances in
+  steps of about 0.5 ms, so a tie made the expected rejection depend on the
+  ids. That fixture and the similar retry fixture now use explicit increasing
+  send times. This is a demonstrated dependence, not a reproduced failure, so
+  the original cause stays unconfirmed. When the class next fails, record the
+  test method, environment and failure before adding retries.
 
 ## P2 - scale/operational hardening triggered by evidence
 
