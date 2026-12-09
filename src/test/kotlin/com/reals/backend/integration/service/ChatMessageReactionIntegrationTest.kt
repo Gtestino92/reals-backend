@@ -185,10 +185,13 @@ class ChatMessageReactionIntegrationTest : BaseIT() {
     @Test
     fun `idempotent retry succeeds after block expires`() {
         val setup = createMatchWithFirstChat("reaction-retry")
-        val first = sendMessageOrThrow(setup.firstChatId, setup.userBId, "first incoming")
+        // Explicit, strictly increasing send times: consecutive wall-clock reads can be equal
+        // (coarse clock resolution), and equal timestamps order by random message ids.
+        val base = OffsetDateTime.now().minusSeconds(3)
+        val first = sendMessageOrThrow(setup.firstChatId, setup.userBId, "first incoming", base)
         assertHeart(setup.firstChatId, first, setup.userAId)
-        sendMessageOrThrow(setup.firstChatId, setup.userAId, "boundary")
-        sendMessageOrThrow(setup.firstChatId, setup.userBId, "new incoming")
+        sendMessageOrThrow(setup.firstChatId, setup.userAId, "boundary", base.plusSeconds(1))
+        sendMessageOrThrow(setup.firstChatId, setup.userBId, "new incoming", base.plusSeconds(2))
 
         assertHeart(setup.firstChatId, first, setup.userAId)
     }
@@ -196,11 +199,14 @@ class ChatMessageReactionIntegrationTest : BaseIT() {
     @Test
     fun `aged out unreacted message is rejected`() {
         val setup = createMatchWithFirstChat("reaction-aged-out")
-        val old = sendMessageOrThrow(setup.firstChatId, setup.userBId, "old incoming")
-        sendMessageOrThrow(setup.firstChatId, setup.userAId, "boundary")
-        sendMessageOrThrow(setup.firstChatId, setup.userBId, "new incoming")
+        val messages = conversation(
+            setup.firstChatId,
+            setup.userAId,
+            setup.userBId,
+            listOf(Other("old incoming"), Me("boundary"), Other("new incoming"))
+        )
 
-        assertReactionRejected(setup.firstChatId, old, setup.userAId)
+        assertReactionRejected(setup.firstChatId, messages["old incoming"]!!, setup.userAId)
     }
 
     @Test
