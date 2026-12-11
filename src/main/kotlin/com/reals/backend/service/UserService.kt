@@ -8,6 +8,8 @@ import com.reals.backend.domain.ProfileStatus
 import com.reals.backend.domain.User
 import com.reals.backend.domain.UserStatus
 import com.reals.backend.config.security.authentication.FirebaseSignInProvider
+import com.reals.backend.repository.AccountAccessState
+import com.reals.backend.repository.AccountAccessStateRepository
 import com.reals.backend.repository.ProfileRepository
 import com.reals.backend.repository.UserNotificationPreferenceRepository
 import com.reals.backend.repository.UserRepository
@@ -42,6 +44,7 @@ class UserService(
     private val userNotificationPreferenceRepository: UserNotificationPreferenceRepository,
     private val accountProvisioningLimiter: AccountProvisioningLimiter,
     private val adminGrantRevocationService: AdminGrantRevocationService,
+    private val accountAccessStateRepository: AccountAccessStateRepository,
     transactionManager: PlatformTransactionManager,
     @param:Value("\${account.deletion.recovery-window-days:30}")
     private val accountDeletionRecoveryWindowDays: Long,
@@ -64,6 +67,23 @@ class UserService(
         }
 
         return userRepository.findByFirebaseUid(firebaseUid)
+    }
+
+    /**
+     * Request-admission read: account id, status, authentication origin and effective-ban existence
+     * in one statement. It opens no transaction, so outside one it is a single autocommit statement.
+     * The result is per-request data and must not be cached across requests.
+     */
+    @Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
+    fun findAccessStateByFirebaseUid(
+        firebaseUid: String,
+        now: OffsetDateTime
+    ): AccountAccessState? {
+        require(firebaseUid.isNotBlank()) {
+            "Firebase UID is required"
+        }
+
+        return accountAccessStateRepository.findByFirebaseUid(firebaseUid, now)
     }
 
     /**

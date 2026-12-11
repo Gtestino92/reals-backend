@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.test.context.TestPropertySource
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
@@ -55,6 +56,9 @@ class SchedulerFlowIntegrationTest : BaseIT() {
 
     @Autowired
     private lateinit var schedulingAvailableNotificationService: SchedulingAvailableNotificationService
+
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
 
     @Test
     fun `matchmaking job creates match and first chat from queued users`() {
@@ -1562,7 +1566,8 @@ class SchedulerFlowIntegrationTest : BaseIT() {
             chatLifecycleService = chatLifecycleService,
             secondChatLifecycleService = secondChatLifecycleService,
             secondChatConversationLifecycleService = secondChatConversationLifecycleService,
-            negotiationRepository = negotiationRepository
+            negotiationRepository = negotiationRepository,
+            transactionManager = transactionManager
         )
 
     private fun noShowEventCount(

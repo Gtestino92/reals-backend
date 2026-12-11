@@ -130,9 +130,20 @@ detail is owned by the Web repository's own security register.
   scans and high-severity PR dependency review. Compose still uses MinIO `latest`
   tags; workflow actions include version tags. No vulnerable version is asserted.
   Source update (2026-12): Web has Dependabot, CodeQL and dependency-audit
-  workflows. The backend repository has no Dependabot configuration file;
-  backend CodeQL relies on GitHub default setup (repository setting, not
-  verified here).
+  workflows. Backend CodeQL relies on GitHub default setup (repository setting,
+  not verified here).
+  B2 update (branch `feature/backend-b2-performance`, not merged): backend
+  `.github/dependabot.yml` requests weekly version updates for Maven, GitHub
+  Actions and the Dockerfile base images, targeting `development`, with minor
+  and patch updates grouped per ecosystem, majors as individual pull requests,
+  at most 5 (Docker 3) open pull requests per ecosystem and no automatic
+  merging. A major image update such as a new Temurin Java line arrives as its
+  own pull request and needs a Kotlin/Spring compatibility review. The file
+  covers version updates only. Dependabot alerts, Dependabot security updates,
+  the dependency graph, CodeQL default setup, required status checks for
+  `development`/`master` and the absence of auto-merge rules are repository
+  settings; none is verified here, and the file's presence does not enable
+  them. `docker-compose.yml` images (including MinIO `latest`) are not covered.
 - Risk: potential vulnerable dependencies or mutable upstream artifacts.
 - Proposal: inventory existing gates across repos, automate updates/scans, review
   digest/SHA pinning, SBOM/provenance and exception/patch ownership.

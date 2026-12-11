@@ -9,7 +9,7 @@ import com.google.firebase.auth.FirebaseToken
 import com.reals.backend.config.environment.EnvironmentExposurePolicy
 import com.reals.backend.config.security.SecurityRoles
 import com.reals.backend.config.security.currentuser.CurrentUserAuthContext
-import com.reals.backend.domain.User
+import com.reals.backend.repository.AccountAccessState
 import com.reals.backend.domain.UserAuthOrigin
 import com.reals.backend.domain.UserStatus
 import com.reals.backend.domain.PenaltyType
@@ -126,7 +126,7 @@ class FirebaseTokenFilterTest {
             providerValue = "password"
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-password-origin-password"))
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-password-origin-password"), anyOffsetDateTime()))
             .thenReturn(
                 user(
                     firebaseUid = "firebase-password-origin-password",
@@ -155,7 +155,7 @@ class FirebaseTokenFilterTest {
             providerValue = "google.com"
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-password-origin-google"))
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-password-origin-google"), anyOffsetDateTime()))
             .thenReturn(
                 user(
                     firebaseUid = "firebase-password-origin-google",
@@ -183,7 +183,7 @@ class FirebaseTokenFilterTest {
             providerValue = "google.com"
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-google-origin-google"))
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-google-origin-google"), anyOffsetDateTime()))
             .thenReturn(
                 user(
                     firebaseUid = "firebase-google-origin-google",
@@ -211,7 +211,7 @@ class FirebaseTokenFilterTest {
             providerValue = "password"
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-google-origin-password"))
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-google-origin-password"), anyOffsetDateTime()))
             .thenReturn(
                 user(
                     firebaseUid = "firebase-google-origin-password",
@@ -240,7 +240,7 @@ class FirebaseTokenFilterTest {
             providerValue = "password"
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-deleted-google-origin-password"))
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-deleted-google-origin-password"), anyOffsetDateTime()))
             .thenReturn(
                 user(
                     firebaseUid = "firebase-deleted-google-origin-password",
@@ -308,7 +308,7 @@ class FirebaseTokenFilterTest {
             providerValue = "google.com"
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-admin-google"))
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-admin-google"), anyOffsetDateTime()))
             .thenReturn(
                 user(
                     firebaseUid = "firebase-admin-google",
@@ -486,7 +486,7 @@ class FirebaseTokenFilterTest {
         `when`(decodedToken.email).thenReturn("deleted@example.com")
         `when`(decodedToken.isEmailVerified).thenReturn(true)
         `when`(decodedToken.claims).thenReturn(firebaseClaims("password"))
-        `when`(userService.findByFirebaseUid("firebase-deleted"))
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-deleted"), anyOffsetDateTime()))
             .thenReturn(
                 user(
                     firebaseUid = "firebase-deleted",
@@ -516,11 +516,12 @@ class FirebaseTokenFilterTest {
         )
         val user = user(
             firebaseUid = "firebase-temporary-ban",
-            email = "temporary-ban@example.com"
+            email = "temporary-ban@example.com",
+            hasEffectiveBan = true
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-temporary-ban")).thenReturn(user)
-        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.id), anyOffsetDateTime())).thenReturn(
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-temporary-ban"), anyOffsetDateTime())).thenReturn(user)
+        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.userId), anyOffsetDateTime())).thenReturn(
             EffectiveAccountBan(
                 type = PenaltyType.TEMPORARY_BAN,
                 expiresAt = expiresAt
@@ -551,11 +552,12 @@ class FirebaseTokenFilterTest {
         )
         val user = user(
             firebaseUid = "firebase-permanent-ban",
-            email = "permanent-ban@example.com"
+            email = "permanent-ban@example.com",
+            hasEffectiveBan = true
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-permanent-ban")).thenReturn(user)
-        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.id), anyOffsetDateTime())).thenReturn(
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-permanent-ban"), anyOffsetDateTime())).thenReturn(user)
+        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.userId), anyOffsetDateTime())).thenReturn(
             EffectiveAccountBan(
                 type = PenaltyType.PERMANENT_BAN,
                 expiresAt = null
@@ -585,11 +587,12 @@ class FirebaseTokenFilterTest {
         )
         val user = user(
             firebaseUid = "firebase-permanent-ban-appeal-get",
-            email = "admin@example.com"
+            email = "admin@example.com",
+            hasEffectiveBan = true
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-permanent-ban-appeal-get")).thenReturn(user)
-        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.id), anyOffsetDateTime())).thenReturn(
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-permanent-ban-appeal-get"), anyOffsetDateTime())).thenReturn(user)
+        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.userId), anyOffsetDateTime())).thenReturn(
             EffectiveAccountBan(
                 type = PenaltyType.PERMANENT_BAN,
                 expiresAt = null
@@ -620,11 +623,12 @@ class FirebaseTokenFilterTest {
         )
         val user = user(
             firebaseUid = "firebase-permanent-ban-appeal-post",
-            email = "permanent-ban-post@example.com"
+            email = "permanent-ban-post@example.com",
+            hasEffectiveBan = true
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-permanent-ban-appeal-post")).thenReturn(user)
-        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.id), anyOffsetDateTime())).thenReturn(
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-permanent-ban-appeal-post"), anyOffsetDateTime())).thenReturn(user)
+        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.userId), anyOffsetDateTime())).thenReturn(
             EffectiveAccountBan(
                 type = PenaltyType.PERMANENT_BAN,
                 expiresAt = null
@@ -653,11 +657,12 @@ class FirebaseTokenFilterTest {
         )
         val user = user(
             firebaseUid = "firebase-temporary-ban-appeal",
-            email = "temporary-ban-appeal@example.com"
+            email = "temporary-ban-appeal@example.com",
+            hasEffectiveBan = true
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-temporary-ban-appeal")).thenReturn(user)
-        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.id), anyOffsetDateTime())).thenReturn(
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-temporary-ban-appeal"), anyOffsetDateTime())).thenReturn(user)
+        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.userId), anyOffsetDateTime())).thenReturn(
             EffectiveAccountBan(
                 type = PenaltyType.TEMPORARY_BAN,
                 expiresAt = expiresAt
@@ -686,11 +691,12 @@ class FirebaseTokenFilterTest {
         )
         val user = user(
             firebaseUid = "firebase-permanent-ban-similar-path",
-            email = "permanent-ban-similar@example.com"
+            email = "permanent-ban-similar@example.com",
+            hasEffectiveBan = true
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-permanent-ban-similar-path")).thenReturn(user)
-        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.id), anyOffsetDateTime())).thenReturn(
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-permanent-ban-similar-path"), anyOffsetDateTime())).thenReturn(user)
+        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.userId), anyOffsetDateTime())).thenReturn(
             EffectiveAccountBan(
                 type = PenaltyType.PERMANENT_BAN,
                 expiresAt = null
@@ -715,7 +721,7 @@ class FirebaseTokenFilterTest {
     }
 
     @Test
-    fun `expired temporary ban resolved as none allows active linked user`() {
+    fun `ban ending between admission and exact read allows active linked user`() {
         val decodedToken = decodedToken(
             uid = "firebase-expired-ban",
             email = "expired-ban@example.com",
@@ -723,11 +729,12 @@ class FirebaseTokenFilterTest {
         )
         val user = user(
             firebaseUid = "firebase-expired-ban",
-            email = "expired-ban@example.com"
+            email = "expired-ban@example.com",
+            hasEffectiveBan = true
         )
         `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
-        `when`(userService.findByFirebaseUid("firebase-expired-ban")).thenReturn(user)
-        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.id), anyOffsetDateTime())).thenReturn(null)
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-expired-ban"), anyOffsetDateTime())).thenReturn(user)
+        `when`(penaltyService.resolveEffectiveBan(eqUuid(user.userId), anyOffsetDateTime())).thenReturn(null)
 
         val response = MockHttpServletResponse()
 
@@ -739,6 +746,33 @@ class FirebaseTokenFilterTest {
 
         assertEquals(200, response.status)
         assertTrue(SecurityContextHolder.getContext().authentication!!.principal is CurrentUserAuthContext)
+    }
+
+    @Test
+    fun `active user without effective ban skips the exact ban read`() {
+        val decodedToken = decodedToken(
+            uid = "firebase-no-ban",
+            email = "no-ban@example.com",
+            providerValue = "password"
+        )
+        val user = user(
+            firebaseUid = "firebase-no-ban",
+            email = "no-ban@example.com"
+        )
+        `when`(firebaseTokenAuthenticationVerifier.verify("valid-token")).thenReturn(decodedToken)
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-no-ban"), anyOffsetDateTime())).thenReturn(user)
+
+        val response = MockHttpServletResponse()
+
+        localFilter.doFilter(
+            authorizedRequest("GET", "/api/me", "valid-token"),
+            response,
+            MockFilterChain()
+        )
+
+        assertEquals(200, response.status)
+        assertEquals(user.userId, (SecurityContextHolder.getContext().authentication!!.principal as CurrentUserAuthContext).userId)
+        Mockito.verifyNoInteractions(penaltyService)
     }
 
     @Test
@@ -774,7 +808,7 @@ class FirebaseTokenFilterTest {
         `when`(decodedToken.email).thenReturn("cached@example.com")
         `when`(decodedToken.isEmailVerified).thenReturn(true)
         `when`(decodedToken.claims).thenReturn(firebaseClaims("password"))
-        `when`(userService.findByFirebaseUid("firebase-cached"))
+        `when`(userService.findAccessStateByFirebaseUid(eqString("firebase-cached"), anyOffsetDateTime()))
             .thenReturn(activeUser, deletedUser)
 
         val firstResponse = MockHttpServletResponse()
@@ -798,18 +832,19 @@ class FirebaseTokenFilterTest {
         Mockito.verify(firebaseAuth, Mockito.times(1)).verifyIdToken("cached-token", true)
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun user(
         firebaseUid: String,
         email: String?,
         status: UserStatus = UserStatus.ACTIVE,
-        authOrigin: UserAuthOrigin? = UserAuthOrigin.EMAIL_PASSWORD
-    ): User =
-        User(
-            id = UUID.randomUUID(),
-            firebaseUid = firebaseUid,
-            email = email,
+        authOrigin: UserAuthOrigin? = UserAuthOrigin.EMAIL_PASSWORD,
+        hasEffectiveBan: Boolean = false
+    ): AccountAccessState =
+        AccountAccessState(
+            userId = UUID.randomUUID(),
             status = status,
-            authOrigin = authOrigin
+            authOrigin = authOrigin,
+            hasEffectiveBan = hasEffectiveBan
         )
 
     private fun decodedToken(
@@ -832,6 +867,11 @@ class FirebaseTokenFilterTest {
     }
 
     private fun eqUuid(value: UUID): UUID {
+        Mockito.eq(value)
+        return value
+    }
+
+    private fun eqString(value: String): String {
         Mockito.eq(value)
         return value
     }

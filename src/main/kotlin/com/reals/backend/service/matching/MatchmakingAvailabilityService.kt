@@ -21,9 +21,14 @@ class MatchmakingAvailabilityService(
 ) {
 
     @Transactional(readOnly = true)
+    /**
+     * Home variant. [profileStatus] is the caller's read of the user's profile status in the same
+     * transaction (null when no profile exists), so the profile row is not read a second time.
+     */
     fun availabilityFor(
         userId: UUID,
-        inQueue: Boolean
+        inQueue: Boolean,
+        profileStatus: ProfileStatus?
     ): MatchmakingAvailability {
         if (inQueue) {
             return MatchmakingAvailability(
@@ -32,7 +37,12 @@ class MatchmakingAvailabilityService(
             )
         }
 
-        return availabilityForUserNotInQueue(userId)
+        return availabilityForProfileStatus(
+            userId = userId,
+            profileStatus = profileStatus,
+            now = OffsetDateTime.now(),
+            capacityEvaluationPhase = EngagementCapacityEvaluationPhase.AVAILABILITY
+        )
     }
 
     @Transactional(readOnly = true)
@@ -69,14 +79,28 @@ class MatchmakingAvailabilityService(
         userId: UUID,
         now: OffsetDateTime,
         capacityEvaluationPhase: EngagementCapacityEvaluationPhase
+    ): MatchmakingAvailability =
+        availabilityForProfileStatus(
+            userId = userId,
+            profileStatus = profileRepository.findByUserId(userId)?.status,
+            now = now,
+            capacityEvaluationPhase = capacityEvaluationPhase
+        )
+
+    private fun availabilityForProfileStatus(
+        userId: UUID,
+        profileStatus: ProfileStatus?,
+        now: OffsetDateTime,
+        capacityEvaluationPhase: EngagementCapacityEvaluationPhase
     ): MatchmakingAvailability {
-        val profile = profileRepository.findByUserId(userId)
-            ?: return blocked(
+        if (profileStatus == null) {
+            return blocked(
                 code = DomainErrorCode.PROFILE_REQUIRED,
                 message = "User must create a profile before entering matchmaking"
             )
+        }
 
-        if (profile.status != ProfileStatus.ACTIVE) {
+        if (profileStatus != ProfileStatus.ACTIVE) {
             return blocked(
                 code = DomainErrorCode.PROFILE_NOT_ACTIVE,
                 message = "Profile must be active before entering matchmaking"

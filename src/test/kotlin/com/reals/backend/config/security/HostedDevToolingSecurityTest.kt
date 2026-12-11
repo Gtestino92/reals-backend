@@ -16,6 +16,7 @@ import com.reals.backend.controller.dev.DevPairHistoryResetController
 import com.reals.backend.domain.MatchmakingProcessResult
 import com.reals.backend.domain.User
 import com.reals.backend.domain.UserAuthOrigin
+import com.reals.backend.repository.AccountAccessState
 import com.reals.backend.repository.UserRepository
 import com.reals.backend.scheduler.SchedulingActivationJob
 import com.reals.backend.service.AuditEventService
@@ -44,6 +45,7 @@ import org.springframework.web.context.WebApplicationContext
 import tools.jackson.databind.ObjectMapper
 import java.time.Clock
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.Optional
 import javax.crypto.spec.SecretKeySpec
 
@@ -103,7 +105,8 @@ class HostedDevToolingSecurityTest {
             .build()
         `when`(adminMfaClock.instant()).thenReturn(now)
         for (user in listOf(admin, normalUser)) {
-            `when`(userService.findByFirebaseUid(user.firebaseUid!!)).thenReturn(user)
+            `when`(userService.findAccessStateByFirebaseUid(eqString(user.firebaseUid!!), anyOffsetDateTime()))
+                .thenAnswer { AccountAccessState(user.id, user.status, user.authOrigin, hasEffectiveBan = false) }
             `when`(users.findById(user.id)).thenReturn(Optional.of(user))
         }
         `when`(users.findAllByIdForUpdate(listOf(admin.id))).thenReturn(listOf(admin))
@@ -218,6 +221,16 @@ class HostedDevToolingSecurityTest {
                 .contentType("application/json").content("""{"code":"123456"}"""))
             .andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("ADMIN_ACCESS_DENIED"))
         verifyNoInteractions(states, grants)
+    }
+
+    private fun eqString(value: String): String {
+        eq(value)
+        return value
+    }
+
+    private fun anyOffsetDateTime(): OffsetDateTime {
+        any(OffsetDateTime::class.java)
+        return OffsetDateTime.now()
     }
 
     private fun stubToken(raw: String, user: User, provider: String = "google.com", emailVerified: Boolean = true) {

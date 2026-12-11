@@ -128,9 +128,32 @@ class ProductionReadinessPostgresIT : PostgresITBase() {
             "select version from flyway_schema_history where success = true order by installed_rank desc limit 1",
             String::class.java
         )
+        // The pagination index comes from V30. Later migrations must not make this test fail, so it
+        // checks that V30 applied, that no migration failed, and that the index itself is usable.
+        val v30Applied = jdbcTemplate.queryForObject(
+            "select count(*) from flyway_schema_history where version = '30' and success = true",
+            Int::class.java
+        )
+        val failedMigrations = jdbcTemplate.queryForObject(
+            "select count(*) from flyway_schema_history where success = false",
+            Int::class.java
+        )
         val indexName = jdbcTemplate.queryForObject(
             "select to_regclass('idx_chat_messages_session_sent_at_id')::text",
             String::class.java
+        )
+        val indexState = jdbcTemplate.queryForMap(
+            """
+            select t.relname as table_name,
+                   i.indisvalid as valid,
+                   i.indisready as ready,
+                   (select string_agg(a.attname, ',' order by k.ordinality)
+                    from unnest(i.indkey) with ordinality as k(attnum, ordinality)
+                    join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum) as columns
+            from pg_index i
+            join pg_class t on t.oid = i.indrelid
+            where i.indexrelid = 'idx_chat_messages_session_sent_at_id'::regclass
+            """.trimIndent()
         )
         val plan = jdbcTemplate.queryForList(
             """
@@ -153,8 +176,13 @@ class ProductionReadinessPostgresIT : PostgresITBase() {
                 "flywayVersion=$migrationVersion, index=$indexName, plan=$plan"
         )
 
-        assertEquals("46", migrationVersion)
+        assertEquals(1, v30Applied, "V30 pagination index migration applied successfully")
+        assertEquals(0, failedMigrations, "no failed Flyway migration")
         assertEquals("idx_chat_messages_session_sent_at_id", indexName)
+        assertEquals("chat_messages", indexState["table_name"])
+        assertEquals(true, indexState["valid"])
+        assertEquals(true, indexState["ready"])
+        assertEquals("chat_session_id,sent_at,id", indexState["columns"])
         assertEquals(200, initial.size)
         assertTrue(initial.zipWithNext().all { (left, right) -> left.sentAt <= right.sentAt })
         assertEquals(50, incremental.messages.size)

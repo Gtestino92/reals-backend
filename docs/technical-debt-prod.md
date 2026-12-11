@@ -243,8 +243,9 @@ writes, and side-effect-free rejection of First Chat ordinary exits once a
 deadline is due. Semantics are in `docs/commons/state-machine.md` and
 `docs/configuration.md#lifecycle-deadline-lanes-b1`.
 
-The B1-R follow-up (branch `fix/first-chat-exit-deadline-consistency`, not yet
-merged or deployed) closes the residual ordinary-exit item: First Chat ordinary
+The B1-R follow-up (PR #248, merged into `development` as `47fb859`; hosted
+deployment of that revision is not verified here) closes the residual
+ordinary-exit item: First Chat ordinary
 exits are admitted only by the canonical earliest-due resolver, so inactivity
 that fell due first now returns `CHAT_ABANDONED` instead of `CHAT_EXPIRED`, and
 a persisted `ABANDONED` First Chat also returns `CHAT_ABANDONED` on these
@@ -274,6 +275,14 @@ open in this section.
   send times. This is a demonstrated dependence, not a reproduced failure, so
   the original cause stays unconfirmed. When the class next fails, record the
   test method, environment and failure before adding retries.
+- **Stale Flyway version in `ProductionReadinessPostgresIT`.** On
+  `development` at `47fb859`, "postgres message-read baseline uses bounded
+  pages and stable cursor ordering" asserts latest migration version `46`
+  while `V52` ships, so it fails deterministically before its pagination
+  assertions (CI does not run PostgreSQL classes). Fixed on the B2 branch: it
+  now checks that V30 applied, that no migration failed and that the V30 index
+  is valid on `chat_messages (chat_session_id, sent_at, id)`. It stays broken
+  on `development` until that branch merges.
 
 ## P2 - scale/operational hardening triggered by evidence
 
@@ -336,14 +345,133 @@ open in this section.
 
 ### SQL query-count and performance investigation (B2)
 
-- Status: **not started**. Do not start it without explicit prioritization.
-- Intended scope: statement counts and latency of hot read and write paths on
-  real PostgreSQL, proposing changes only from measured evidence.
-- Existing baselines to start from: the scheduling and Home counts above, the
-  Home query-count test in `docs/testing.md`, the deadline-lane idle cost in
-  `docs/configuration.md#lifecycle-deadline-lanes-b1`, and the read-only
-  queries in `docs/lifecycle-diagnostics.sql` and
-  `docs/engagement-capacity-diagnostics.sql`.
+Branch `feature/backend-b2-performance` from `development` at `47fb859`; not
+merged or deployed. All counts come from a disposable local PostgreSQL 16
+container and use these terms:
+
+- **JDBC statements**: SQL statements the application sends (measured).
+- **Explicit transactions**: JDBC transactions with autocommit off that ran at
+  least one statement; each adds a `BEGIN` and a `COMMIT` (measured).
+- **Autocommit statements**: run without an explicit transaction; PostgreSQL
+  wraps each in an implicit transaction, with no `BEGIN`/`COMMIT` round trip.
+  They count as statements, not transactions.
+- **Estimated server statements**: JDBC statements plus two per explicit
+  transaction, an estimate of what `pg_stat_statements` with utility tracking
+  would record. Not observed on a server.
+- **Hosted `pg_stat_statements`**: none observed; see the verification
+  procedure below.
+
+These are statement counts, not measured CPU, memory, latency or
+infrastructure-cost savings. Tests and fixture limits are in `docs/testing.md`.
+
+**Request path (done).** Firebase admission reads one autocommit projection
+(status, auth origin, effective-ban existence) instead of a user read and a
+penalty read in two transactions, and reads the exact ban type and expiry only
+for a banned account. History/media rechecks use the same projection, history
+loads the chat once and Home reads only the profile columns it uses. Nothing is
+cached across requests; every request re-reads authoritative state.
+
+| Path (15 warm observations) | JDBC statements / explicit tx / estimated server, before | After | Estimated server reduction |
+| --- | --- | --- | --- |
+| Authentication filter, active non-banned account | 2 / 2 / 6 | 1 / 0 / 1 | 5 (83%) |
+| `GET /api/me` | 3 / 3 / 9 | 2 / 1 / 4 | 5 (56%) |
+| `GET /api/me/bootstrap` | 5 / 5 / 15 | 4 / 3 / 10 | 5 (33%) |
+| `GET /api/me/home/status` | 3 / 3 / 9 | 2 / 1 / 4 | 5 (56%) |
+| `GET /api/me/home` and `/home/snapshot` | 21 / 5 / 31 | 18 / 3 / 24 | 7 (23%) |
+| `GET /api/me/home/pending` | 11 / 3 / 17 | 10 / 1 / 12 | 5 (29%) |
+| `GET /api/chats/{id}` | 7 / 4 / 15 | 6 / 2 / 10 | 5 (33%) |
+| Chat messages, initial page | 12 / 4 / 20 | 9 / 2 / 13 | 7 (35%) |
+| Chat messages, incremental page | 13 / 4 / 21 | 10 / 2 / 14 | 7 (33%) |
+| `POST` text message | 12 / 3 / 18 | 11 / 1 / 13 | 5 (28%) |
+| `GET /api/connections/{id}/scheduling-snapshot` | 6 / 3 / 12 | 5 / 1 / 7 | 5 (42%) |
+
+The filter row is the ordinary path for an active account without an effective
+ban. A banned active account also reads the exact ban type and expiry (one
+statement in its own transaction) before the `403`. Admin routes run their own
+grant and MFA reads, which are not part of these counts. Endpoint rows include
+the filter.
+
+Warm median latency varied up to about 2.5x between runs of the same code on
+Docker Desktop (for example `/api/me` 8.8-25.4 ms after versus 21.4 ms in the
+single baseline run), so no latency improvement is claimed.
+
+**Scheduler idle overhead (done).** ShedLock lock statements run in JDBC
+autocommit (only when Hikari autocommit is verified) instead of one
+`REQUIRES_NEW` transaction each, and the second-chat lanes run their candidate
+queries in one read-only transaction per lane. Lock names, durations,
+cadences, candidate queries, batch limits and per-candidate locked
+transactions are unchanged. JDBC statements per run are unchanged; explicit
+transactions fall. Per idle run, estimated server statements fell from 27 to 11
+(deadline lane), 13 to 7 (retention lane), 9 to 5 for jobs whose body is one
+transactional query, 7 to 3 for jobs whose body is one autocommit query, and
+from 3 to 1 when another instance holds the lock. Every job still writes the
+`shedlock` row twice per acquired run.
+
+Coverage: 17 ShedLock-protected jobs were measured.
+`AccountProvisioningCleanupJob` is also ShedLock-protected but is not created
+when `scheduler.enabled=false`, as in the test context, so it was not measured
+(hourly). `AdminGrantCleanup` is not ShedLock-protected (see below) and is
+not included. For the 17 measured jobs at the configured cadences, one
+instance sends about 130 idle JDBC statements/min in Dev and 100 in prod either
+way; explicit transactions fall from about 119 to 21/min (Dev) and 97 to
+19/min (prod), so estimated server statements fall from about 367 to 172/min
+(Dev) and 294 to 138/min (prod), 53% fewer. These are local estimates, not
+hosted observations or CPU, memory or cost savings.
+
+The discovery transaction relies on READ COMMITTED, PostgreSQL's default and
+the isolation the application uses: each candidate query takes its own
+snapshot, as with one transaction per query. No pool, profile or Flyway
+setting changes it. If the database or role default were raised to REPEATABLE
+READ or SERIALIZABLE, all of a lane's candidate queries would share the first
+query's snapshot. That is still correct, because every candidate is
+revalidated under its aggregate lock and rows missed are found on the next run,
+but rows committed during discovery could wait one extra cadence, and a
+read-only SERIALIZABLE transaction could fail the run with a serialization
+error, ending that lane run as a failing query does today.
+
+Rejected or deferred:
+
+- Reusing the filter's account snapshot in services, or caching bans, status,
+  grants or eligibility across requests: rejected; it would let a stale
+  snapshot replace authoritative reads.
+- A pre-lock existence check or idle backoff: rejected; the existing
+  candidate query already is the cheap check, and backoff would delay due work.
+- Combining scheduler jobs or changing cadences, lock durations or the
+  scheduler pool: out of scope.
+- `chats (chat_type, status, timeout_at)` index: the frequent first-chat
+  timeout and inactivity candidates use the `(chat_type, status, ...)` prefix of
+  `idx_chat_second_chat_read_only_until` and filter `timeout_at`/activity in
+  the local generic plan (sequential scans disabled, near-empty tables, so
+  this shows index usability, not cost). Deferred until hosted plans or row counts show the filter
+  matters; no migration was added.
+- The message `INSERT` is preceded by a Hibernate merge `SELECT`, and the send
+  path reads `chat_decisions` twice: one statement each, deferred because both
+  touch lifecycle write paths.
+- `AdminGrantCleanup` is scheduled without ShedLock on every instance when the
+  scheduler is enabled. Observed only; not changed.
+
+**Hosted DEV verification (not performed).** Read-only; do not reset
+statistics or change extensions. Compare one window before and one after
+deploying a B2 revision, each at least 30 minutes, at similar traffic:
+
+1. Record the deployed revision (`/actuator/info` with an admin token) and the
+   window start/end.
+2. If `pg_stat_statements` is already available, snapshot `queryid`, `calls`,
+   `total_exec_time` and `rows` for statements matching `shedlock`,
+   `has_effective_ban`, `from penalties`, `from users`, `BEGIN` and `COMMIT` at
+   window start and end, and compare the deltas per minute. If it is not
+   available, record that and use the metrics below.
+3. Scheduler: compare `reals.scheduler.job.runs` per job per minute, p95 of
+   `reals.scheduler.job.duration`, `reals.lifecycle.deadline.lag` and
+   `reals.scheduler.job.backlog_remaining`; run
+   `docs/lifecycle-diagnostics.sql` once per window for due backlog.
+4. Requests: p50/p95 server latency for `/api/me`, `/api/me/home`,
+   `/api/me/home/status`, chat messages and the scheduling snapshot, plus
+   401/403 counts, which must not change.
+5. Runtime: Hikari active/idle/pending connections and acquisition time, JVM
+   heap and process CPU, container memory and CPU.
+6. Record revision, date, window and results here, and say which differences
+   could come from traffic instead of B2.
 
 ### Runtime resource and cost measurements
 

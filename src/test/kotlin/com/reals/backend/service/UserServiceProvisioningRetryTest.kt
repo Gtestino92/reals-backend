@@ -65,6 +65,7 @@ class UserServiceProvisioningRetryTest {
                 io.micrometer.core.instrument.simple.SimpleMeterRegistry()
             ),
             adminGrantRevocationService = Mockito.mock(com.reals.backend.adminauth.AdminGrantRevocationService::class.java),
+            accountAccessStateRepository = Mockito.mock(com.reals.backend.repository.AccountAccessStateRepository::class.java),
             transactionManager = transactionTemplate.transactionManager!!,
             accountDeletionRecoveryWindowDays = 30
         )
