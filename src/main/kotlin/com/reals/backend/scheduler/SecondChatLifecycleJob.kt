@@ -10,7 +10,10 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.domain.PageRequest
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /**
  * Owns second-chat lifecycle transitions after scheduling confirmation in two lanes:
@@ -27,6 +30,10 @@ import java.time.OffsetDateTime
  * Both lanes fetch bounded, deterministically ordered candidates (`batch-size + 1` to detect
  * backlog) and revalidate every candidate under its aggregate lock in its own transaction, so
  * stale candidates, repeated runs and other application instances are no-ops.
+ *
+ * Each lane runs its candidate queries in one read-only transaction. Under READ COMMITTED every
+ * query still takes its own snapshot, exactly as with one transaction per query; only the
+ * per-query BEGIN/COMMIT round trips are removed. Transitions never run inside it.
  */
 @Component
 class SecondChatLifecycleJob(
@@ -40,10 +47,14 @@ class SecondChatLifecycleJob(
 
     @param:Value("\${scheduler.second-chat-lifecycle-job.batch-size:100}")
     private val batchSize: Int = 100,
-    private val schedulerMetrics: SchedulerMetrics = SchedulerMetrics.noop()
+    private val schedulerMetrics: SchedulerMetrics = SchedulerMetrics.noop(),
+    transactionManager: PlatformTransactionManager? = null
 ) {
 
     private val log = LoggerFactory.getLogger(javaClass)
+    private val discoveryTransaction = transactionManager?.let {
+        TransactionTemplate(it).apply { isReadOnly = true }
+    }
 
     @Scheduled(fixedDelayString = "\${scheduler.second-chat-deadline-job.fixed-delay}")
     @SchedulerLock(
@@ -87,27 +98,38 @@ class SecondChatLifecycleJob(
         val now = OffsetDateTime.now()
         val lane = LaneRun(DEADLINE_JOB_NAME)
 
-        val expiredNoShowClaims = lane.fetch {
-            secondChatLifecycleService.findExpiredPendingNoShowClaimIds(now = now, limit = it)
+        val candidates = discoverCandidates {
+            listOf(
+                lane.fetch {
+                    secondChatLifecycleService.findExpiredPendingNoShowClaimIds(now = now, limit = it)
+                },
+                lane.fetch {
+                    secondChatLifecycleService.findHardCutoffNoShowConnectionIds(now = now, limit = it)
+                },
+                lane.fetch {
+                    secondChatConversationLifecycleService.findExpiredMutualCompletionRequestIds(now = now, limit = it)
+                },
+                lane.fetch {
+                    secondChatConversationLifecycleService.findExpiredPartnerInactivityClaimIds(now = now, limit = it)
+                },
+                lane.fetch {
+                    secondChatConversationLifecycleService.findInitialSilenceDueChatIds(now = now, limit = it)
+                },
+                lane.fetch {
+                    secondChatConversationLifecycleService.findAutomaticInactivityDueChatIds(now = now, limit = it)
+                },
+                lane.fetch {
+                    secondChatConversationLifecycleService.findTimedOutActiveChatIds(now = now, limit = it)
+                }
+            )
         }
-        val hardCutoffNoShows = lane.fetch {
-            secondChatLifecycleService.findHardCutoffNoShowConnectionIds(now = now, limit = it)
-        }
-        val expiredMutualCompletionRequests = lane.fetch {
-            secondChatConversationLifecycleService.findExpiredMutualCompletionRequestIds(now = now, limit = it)
-        }
-        val expiredPartnerInactivityClaims = lane.fetch {
-            secondChatConversationLifecycleService.findExpiredPartnerInactivityClaimIds(now = now, limit = it)
-        }
-        val initialSilenceDue = lane.fetch {
-            secondChatConversationLifecycleService.findInitialSilenceDueChatIds(now = now, limit = it)
-        }
-        val automaticInactivityDue = lane.fetch {
-            secondChatConversationLifecycleService.findAutomaticInactivityDueChatIds(now = now, limit = it)
-        }
-        val timedOutActive = lane.fetch {
-            secondChatConversationLifecycleService.findTimedOutActiveChatIds(now = now, limit = it)
-        }
+        val expiredNoShowClaims = candidates[0]
+        val hardCutoffNoShows = candidates[1]
+        val expiredMutualCompletionRequests = candidates[2]
+        val expiredPartnerInactivityClaims = candidates[3]
+        val initialSilenceDue = candidates[4]
+        val automaticInactivityDue = candidates[5]
+        val timedOutActive = candidates[6]
 
         lane.process(expiredNoShowClaims, "process expired no-show claim request") {
             secondChatLifecycleService.processExpiredNoShowClaim(it, now)
@@ -140,18 +162,25 @@ class SecondChatLifecycleJob(
         val now = OffsetDateTime.now()
         val lane = LaneRun(RETENTION_JOB_NAME)
 
-        val expiredScheduledWithoutChat = lane.fetch {
-            negotiationRepository.findExpiredConfirmedScheduledNegotiationConnectionIdsWithoutSecondChat(
-                expiresBefore = now.minusMinutes(secondChatDurationMinutes),
-                pageable = PageRequest.of(0, it)
+        val candidates = discoverCandidates {
+            listOf(
+                lane.fetch {
+                    negotiationRepository.findExpiredConfirmedScheduledNegotiationConnectionIdsWithoutSecondChat(
+                        expiresBefore = now.minusMinutes(secondChatDurationMinutes),
+                        pageable = PageRequest.of(0, it)
+                    )
+                },
+                lane.fetch {
+                    chatLifecycleService.findTimedOutAvailableSecondChatIds(now = now, limit = it)
+                },
+                lane.fetch {
+                    chatLifecycleService.findExpiredReadOnlySecondChatIds(now = now, limit = it)
+                }
             )
         }
-        val timedOutAvailable = lane.fetch {
-            chatLifecycleService.findTimedOutAvailableSecondChatIds(now = now, limit = it)
-        }
-        val expiredReadOnly = lane.fetch {
-            chatLifecycleService.findExpiredReadOnlySecondChatIds(now = now, limit = it)
-        }
+        val expiredScheduledWithoutChat = candidates[0]
+        val timedOutAvailable = candidates[1]
+        val expiredReadOnly = candidates[2]
 
         lane.process(expiredScheduledWithoutChat, "close expired scheduled second-chat window connection") { connectionId ->
             val confirmedDateTime = negotiationRepository.findByConnectionId(connectionId)?.confirmedDateTime
@@ -170,6 +199,12 @@ class SecondChatLifecycleJob(
 
         return lane.complete(startedAt)
     }
+
+    /** Runs a lane's candidate queries in one read-only transaction when a manager is available. */
+    private fun discoverCandidates(
+        discovery: () -> List<SchedulerBatch<UUID>>
+    ): List<SchedulerBatch<UUID>> =
+        discoveryTransaction?.let { requireNotNull(it.execute { discovery() }) } ?: discovery()
 
     private inner class LaneRun(
         private val jobName: String
