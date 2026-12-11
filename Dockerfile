@@ -16,7 +16,7 @@ COPY legal-documents legal-documents
 
 RUN mvn -B -DskipTests package
 
-FROM eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:25-jre-jammy
 
 ARG IMAGE_REPOSITORY="ghcr.io/gtestino92/reals-backend"
 ARG IMAGE_TAG="local"
