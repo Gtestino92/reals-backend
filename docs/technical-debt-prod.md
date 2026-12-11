@@ -275,12 +275,14 @@ open in this section.
   send times. This is a demonstrated dependence, not a reproduced failure, so
   the original cause stays unconfirmed. When the class next fails, record the
   test method, environment and failure before adding retries.
-- **Stale Flyway version in `ProductionReadinessPostgresIT`.** "postgres
-  message-read baseline uses bounded pages and stable cursor ordering" asserts
-  migration version `46`, but `development` at `47fb859` ships `V52`, so it fails
-  deterministically (`expected: <46> but was: <52>`, observed during B2). CI
-  does not run PostgreSQL classes. Assert the V30 index instead of the latest
-  version, or update it with each migration.
+- **Stale Flyway version in `ProductionReadinessPostgresIT`.** On
+  `development` at `47fb859`, "postgres message-read baseline uses bounded
+  pages and stable cursor ordering" asserts latest migration version `46`
+  while `V52` ships, so it fails deterministically before its pagination
+  assertions (CI does not run PostgreSQL classes). Fixed on the B2 branch: it
+  now checks that V30 applied, that no migration failed and that the V30 index
+  is valid on `chat_messages (chat_session_id, sent_at, id)`. It stays broken
+  on `development` until that branch merges.
 
 ## P2 - scale/operational hardening triggered by evidence
 
@@ -344,10 +346,23 @@ open in this section.
 ### SQL query-count and performance investigation (B2)
 
 Branch `feature/backend-b2-performance` from `development` at `47fb859`; not
-merged or deployed. Counts below are JDBC statements and transactions measured
-on a disposable PostgreSQL 16 container; "server" adds one `BEGIN` and one
-`COMMIT` per transaction (what `pg_stat_statements` with utility tracking
-sees). Tests and fixture limits are in `docs/testing.md`.
+merged or deployed. All counts come from a disposable local PostgreSQL 16
+container and use these terms:
+
+- **JDBC statements**: SQL statements the application sends (measured).
+- **Explicit transactions**: JDBC transactions with autocommit off that ran at
+  least one statement; each adds a `BEGIN` and a `COMMIT` (measured).
+- **Autocommit statements**: run without an explicit transaction; PostgreSQL
+  wraps each in an implicit transaction, with no `BEGIN`/`COMMIT` round trip.
+  They count as statements, not transactions.
+- **Estimated server statements**: JDBC statements plus two per explicit
+  transaction, an estimate of what `pg_stat_statements` with utility tracking
+  would record. Not observed on a server.
+- **Hosted `pg_stat_statements`**: none observed; see the verification
+  procedure below.
+
+These are statement counts, not measured CPU, memory, latency or
+infrastructure-cost savings. Tests and fixture limits are in `docs/testing.md`.
 
 **Request path (done).** Firebase admission reads one autocommit projection
 (status, auth origin, effective-ban existence) instead of a user read and a
@@ -356,9 +371,9 @@ for a banned account. History/media rechecks use the same projection, history
 loads the chat once and Home reads only the profile columns it uses. Nothing is
 cached across requests; every request re-reads authoritative state.
 
-| Path (15 warm observations) | Statements / tx / server before | After | Server reduction |
+| Path (15 warm observations) | JDBC statements / explicit tx / estimated server, before | After | Estimated server reduction |
 | --- | --- | --- | --- |
-| Authentication filter (every request) | 2 / 2 / 6 | 1 / 0 / 1 | 5 (83%) |
+| Authentication filter, active non-banned account | 2 / 2 / 6 | 1 / 0 / 1 | 5 (83%) |
 | `GET /api/me` | 3 / 3 / 9 | 2 / 1 / 4 | 5 (56%) |
 | `GET /api/me/bootstrap` | 5 / 5 / 15 | 4 / 3 / 10 | 5 (33%) |
 | `GET /api/me/home/status` | 3 / 3 / 9 | 2 / 1 / 4 | 5 (56%) |
@@ -370,6 +385,12 @@ cached across requests; every request re-reads authoritative state.
 | `POST` text message | 12 / 3 / 18 | 11 / 1 / 13 | 5 (28%) |
 | `GET /api/connections/{id}/scheduling-snapshot` | 6 / 3 / 12 | 5 / 1 / 7 | 5 (42%) |
 
+The filter row is the ordinary path for an active account without an effective
+ban. A banned active account also reads the exact ban type and expiry (one
+statement in its own transaction) before the `403`. Admin routes run their own
+grant and MFA reads, which are not part of these counts. Endpoint rows include
+the filter.
+
 Warm median latency varied up to about 2.5x between runs of the same code on
 Docker Desktop (for example `/api/me` 8.8-25.4 ms after versus 21.4 ms in the
 single baseline run), so no latency improvement is claimed.
@@ -379,16 +400,34 @@ autocommit (only when Hikari autocommit is verified) instead of one
 `REQUIRES_NEW` transaction each, and the second-chat lanes run their candidate
 queries in one read-only transaction per lane. Lock names, durations,
 cadences, candidate queries, batch limits and per-candidate locked
-transactions are unchanged. Per idle run, server statements fell from 27 to 11
+transactions are unchanged. JDBC statements per run are unchanged; explicit
+transactions fall. Per idle run, estimated server statements fell from 27 to 11
 (deadline lane), 13 to 7 (retention lane), 9 to 5 for jobs whose body is one
 transactional query, 7 to 3 for jobs whose body is one autocommit query, and
 from 3 to 1 when another instance holds the lock. Every job still writes the
-`shedlock` row twice per acquired run. At the configured cadences one instance
-issues about 130 idle JDBC statements/min in Dev and 100 in prod either way;
-transactions fall from about 119 to 21/min (Dev) and 97 to 19/min (prod), so
-server statements fall from about 367 to 172/min (Dev) and 294 to 138/min
-(prod), 53% fewer. These are local counts; no hosted CPU, memory or cost
-effect is claimed.
+`shedlock` row twice per acquired run.
+
+Coverage: 17 ShedLock-protected jobs were measured.
+`AccountProvisioningCleanupJob` is also ShedLock-protected but is not created
+when `scheduler.enabled=false`, as in the test context, so it was not measured
+(hourly). `AdminGrantCleanup` is not ShedLock-protected (see below) and is
+not included. For the 17 measured jobs at the configured cadences, one
+instance sends about 130 idle JDBC statements/min in Dev and 100 in prod either
+way; explicit transactions fall from about 119 to 21/min (Dev) and 97 to
+19/min (prod), so estimated server statements fall from about 367 to 172/min
+(Dev) and 294 to 138/min (prod), 53% fewer. These are local estimates, not
+hosted observations or CPU, memory or cost savings.
+
+The discovery transaction relies on READ COMMITTED, PostgreSQL's default and
+the isolation the application uses: each candidate query takes its own
+snapshot, as with one transaction per query. No pool, profile or Flyway
+setting changes it. If the database or role default were raised to REPEATABLE
+READ or SERIALIZABLE, all of a lane's candidate queries would share the first
+query's snapshot. That is still correct, because every candidate is
+revalidated under its aggregate lock and rows missed are found on the next run,
+but rows committed during discovery could wait one extra cadence, and a
+read-only SERIALIZABLE transaction could fail the run with a serialization
+error, ending that lane run as a failing query does today.
 
 Rejected or deferred:
 

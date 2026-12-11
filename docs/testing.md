@@ -219,24 +219,32 @@ decision, not routine validation.
 The PostgreSQL classes cover targeted production-readiness checks:
 
 - Home query-count shape on real PostgreSQL.
-- Bounded chat-message initial and incremental reads, including UUID tie-break pagination and V30 index presence.
+- Bounded chat-message initial and incremental reads, including UUID tie-break pagination and V30 index state.
 - Concurrent writes in one first chat.
 - Concurrent activation of one available second chat.
 - Concurrent Firebase provisioning with PostgreSQL unique constraints.
 - Request statement budgets (`RequestStatementBudgetPostgresIT`): exact JDBC
-  statements and transactions per authenticated hot path through the real
+  statements and explicit transactions per authenticated hot path through the real
   Firebase filter (token verification mocked at the verifier seam), plus
   admission ban-boundary, deleted-account, unknown-identity and
   provider-binding semantics. It prints `B2-REQUEST` lines with warm median and
   p90 latency; latency is printed only, never asserted.
 - Scheduler statement budgets (`SchedulerStatementBudgetPostgresIT`): every
-  scheduled job idle through its real `@SchedulerLock` proxy, before/after
-  lock-provider costs, held-lock skips, an eight-instance lock race, release
-  after failure, second-chat batch/backlog bounds, per-statement snapshots and
+  ShedLock-protected job created in the test context idle through its real
+  `@SchedulerLock` proxy, before/after lock-provider costs, held-lock skips,
+  an eight-instance lock race, release after failure, the transactional
+  fallback with an isolated autocommit-disabled pool, READ COMMITTED discovery
+  isolation, second-chat batch/backlog bounds, per-statement snapshots and
   terminal replay. It prints `B2-JOB`, `B2-LOCK` and `B2-PLAN` lines.
+- Message-read readiness (`ProductionReadinessPostgresIT`) checks that V30
+  applied, that no migration failed and that its index is valid on
+  `chat_messages (chat_session_id, sent_at, id)`; it does not pin the latest
+  migration version.
 
-Both use `JdbcStatementRecorder`, a test-only DataSource wrapper that counts
-JDBC statements and transactions that executed at least one statement. Pool
+Both budget tests use `JdbcStatementRecorder`, a test-only DataSource wrapper
+that counts JDBC statements and explicit transactions that executed at least
+one statement; autocommit statements count only as statements. Estimated server
+statements add two per explicit transaction. Pool
 validation, token verification and HTTP serialization are outside the counts.
 On Docker Desktop, add `'-Dapi.version=1.44'` if Testcontainers reports that
 client API 1.32 is too old.

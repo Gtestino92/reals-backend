@@ -529,11 +529,15 @@ timer exposes that.
 
 Idle database cost (measured in B2 on PostgreSQL 16): one deadline-lane run
 issues seven candidate `SELECT ... LIMIT batch-size + 1` statements in one
-read-only transaction plus the ShedLock acquire and release updates, 9 JDBC
-statements and 11 server statements with `BEGIN`/`COMMIT`, about 1.1 server
-statements/s at the 10s cadence. The two first-chat jobs add about 0.7 server
-statements/s together. Each lane's candidate queries share one read-only
-transaction; under READ COMMITTED each query still takes its own snapshot. Work per run stays bounded: each candidate type
+read-only transaction plus the ShedLock acquire and release updates in
+autocommit: 9 JDBC statements in one explicit transaction, an estimated 11
+server statements counting `BEGIN`/`COMMIT`, about 1.1/s at the 10s cadence.
+The two first-chat jobs add an estimated 0.7 server statements/s together.
+These are local estimates, not hosted `pg_stat_statements` observations. Each
+lane's candidate queries share one read-only transaction; this relies on READ
+COMMITTED (the PostgreSQL default, not overridden here), under which each query
+takes its own snapshot. Limits for other isolation defaults are in
+`docs/technical-debt-prod.md` (B2). Work per run stays bounded: each candidate type
 processes at most `scheduler.second-chat-lifecycle-job.batch-size` rows (100 by
 default) in its own transaction, and `reals.scheduler.job.backlog_remaining`
 reports when a type had more due rows. There are no per-chat timers. Cadences
@@ -561,9 +565,12 @@ recalculates the full actionable deadline from the actual activation time.
 ShedLock uses the `shedlock` table through `JdbcTemplateLockProvider`. Each
 acquire is one conditional `UPDATE ... WHERE lock_until <= now` (an
 `INSERT ... ON CONFLICT` the first time per instance) and each release one
-`UPDATE`. They run in JDBC autocommit when the Hikari pool has autocommit
-enabled (the default) and in ShedLock's default `REQUIRES_NEW` transaction
-otherwise; PostgreSQL row locking gives one winner either way. A run that finds
+`UPDATE`. They run in JDBC autocommit (an implicit PostgreSQL transaction per
+statement) when the Hikari pool has autocommit enabled, the default, and in
+ShedLock's default `REQUIRES_NEW` transaction otherwise, which a PostgreSQL
+test covers with an isolated autocommit-disabled pool. PostgreSQL row locking
+gives one winner either way. `AdminGrantCleanup` is the scheduled job without
+ShedLock. A run that finds
 the lock held costs one statement and skips the job body.
 
 Repository configuration uses Spring Boot's default single scheduler worker.

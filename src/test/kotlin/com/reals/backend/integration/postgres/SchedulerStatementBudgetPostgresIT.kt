@@ -27,6 +27,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import javax.sql.DataSource
 import net.javacrumbs.shedlock.core.DefaultLockingTaskExecutor
 import net.javacrumbs.shedlock.core.LockConfiguration
@@ -297,8 +299,62 @@ class SchedulerStatementBudgetPostgresIT : PostgresITBase() {
     }
 
     @Test
+    fun lockProviderKeepsTransactionalLocksWhenAutocommitIsDisabled() {
+        // Isolated pool against the same test database; the application's pool is untouched.
+        val shared = dataSource.unwrap(HikariDataSource::class.java)
+        val applicationName = "b2-shedlock-no-autocommit"
+        val isolated = HikariDataSource(HikariConfig().apply {
+            jdbcUrl = shared.jdbcUrl
+            username = shared.username
+            password = shared.password
+            isAutoCommit = false
+            maximumPoolSize = 2
+            poolName = applicationName
+            addDataSourceProperty("ApplicationName", applicationName)
+        })
+        isolated.use { pool ->
+            val provider = ShedLockConfig.shedLockProvider(JdbcStatementRecorder.RecordingDataSource(pool))
+            // Holds here are one to five minutes; the 30s margin absorbs JVM/container clock skew.
+            fun lockUntilIsFuture(name: String) = jdbcTemplate.queryForObject(
+                "select lock_until > now() + interval '30 seconds' from shedlock where name = ?", Boolean::class.java, name
+            )
+            val name = "B2NoAutocommit-${UUID.randomUUID()}"
+
+            // First use takes the INSERT path, later ones the UPDATE path; each must commit on its own.
+            val (firstLock, first) = JdbcStatementRecorder.record {
+                provider.lock(lockConfiguration(name)).orElseThrow()
+            }
+            assertEquals(1 to 1, first.statementCount to first.serverTransactions, "insert runs in its own transaction")
+            assertEquals(true, lockUntilIsFuture(name), "insert committed: visible to another connection")
+            val (_, unlock) = JdbcStatementRecorder.record { firstLock.unlock() }
+            assertEquals(1 to 1, unlock.statementCount to unlock.serverTransactions)
+            assertEquals(false, lockUntilIsFuture(name), "unlock committed")
+
+            val (_, cycle) = JdbcStatementRecorder.record {
+                provider.lock(lockConfiguration(name, Duration.ofMinutes(1))).orElseThrow().unlock()
+            }
+            assertEquals(2 to 2, cycle.statementCount to cycle.serverTransactions, "ShedLock's default transactions")
+            assertEquals(true, lockUntilIsFuture(name), "lockAtLeastFor hold committed")
+            assertTrue(ShedLockConfig.shedLockProvider(dataSource).lock(lockConfiguration(name)).isEmpty,
+                "an autocommit instance sees the committed hold")
+            assertTrue(provider.lock(lockConfiguration(name)).isEmpty, "held lock is not acquired again")
+
+            val openTransactions = jdbcTemplate.queryForObject(
+                "select count(*) from pg_stat_activity where application_name = ? and state like 'idle in transaction%'",
+                Int::class.java, applicationName
+            )
+            assertEquals(0, openTransactions, "no pooled connection is left inside a transaction")
+        }
+    }
+
+    @Test
     fun secondChatDeadlineLaneKeepsBatchBacklogAndStatementSnapshots() {
         val job = context.getBean(SecondChatLifecycleJob::class.java)
+        // The discovery transaction relies on PostgreSQL's default READ COMMITTED isolation.
+        val isolation = TransactionTemplate(manager).apply { isReadOnly = true }.execute {
+            jdbcTemplate.queryForObject("show transaction_isolation", String::class.java)
+        }
+        assertEquals("read committed", isolation)
         val fixtures = List(4) { TransactionTemplate(manager).execute { createActiveSecondChat() }!! }
         val due = fixtures.take(3)
         val late = fixtures.last()
