@@ -108,9 +108,7 @@ class MeHomeService(
         }
 
     private fun getHomeProjectionMeasured(userId: UUID): HomeProjection {
-        val profile = profileRepository.findByUserId(userId)?.let {
-            HomeProfile(it.id, it.userId, it.status, it.displayName)
-        }
+        val profile = profileRepository.findHomeProfile(userId)
         val inQueue = queueRepository.existsByUserId(userId)
         val snapshot = loadHomeOperationalSnapshot(userId)
 
@@ -171,7 +169,8 @@ class MeHomeService(
 
         val matchmakingAvailability = matchmakingAvailabilityService.availabilityFor(
             userId = userId,
-            inQueue = inQueue
+            inQueue = inQueue,
+            profileStatus = profile?.status
         )
 
         return HomeProjection(

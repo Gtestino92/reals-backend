@@ -1,7 +1,7 @@
 package com.reals.backend.service
 
 import com.reals.backend.domain.UserStatus
-import com.reals.backend.repository.UserRepository
+import com.reals.backend.repository.AccountAccessStateRepository
 import com.reals.backend.domain.Chat
 import com.reals.backend.repository.ChatRepository
 import com.reals.backend.service.exception.DomainErrorCode
@@ -9,14 +9,14 @@ import com.reals.backend.service.exception.DomainNotFoundException
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.OffsetDateTime
 import java.util.UUID
 
 @Service
 @Transactional
 class ChatAccessService(
     private val chatRepository: ChatRepository,
-    private val userRepository: UserRepository,
-    private val accountBanPolicyService: AccountBanPolicyService,
+    private val accountAccessStateRepository: AccountAccessStateRepository,
     private val matchService: MatchService,
     private val connectionService: ConnectionService,
     private val userBlockService: UserBlockService
@@ -53,9 +53,14 @@ class ChatAccessService(
         }
     }
 
+    /**
+     * Deliberate in-transaction recheck of the reader's account. One statement reads the status and
+     * effective-ban existence with the same predicate as `AccountBanPolicyService.resolveEffectiveBan`.
+     * It uses JDBC, so callers must not rely on it observing unflushed user or penalty changes.
+     */
     fun requireReadableMediaAccount(userId: UUID) {
-        if (!userRepository.existsByIdAndStatus(userId, UserStatus.ACTIVE) ||
-            accountBanPolicyService.resolveEffectiveBan(userId) != null) {
+        val account = accountAccessStateRepository.findById(userId, OffsetDateTime.now())
+        if (account?.status != UserStatus.ACTIVE || account.hasEffectiveBan) {
             throw AccessDeniedException("Media access is unavailable")
         }
     }

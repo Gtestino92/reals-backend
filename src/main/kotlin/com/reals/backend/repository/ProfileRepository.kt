@@ -1,6 +1,7 @@
 package com.reals.backend.repository
 
 import com.reals.backend.controller.dto.BootstrapProfile
+import com.reals.backend.controller.dto.HomeProfile
 import com.reals.backend.domain.Profile
 import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.EntityGraph
@@ -18,6 +19,13 @@ interface ProfileRepository : JpaRepository<Profile, UUID> {
         from Profile p where p.userId = :userId
     """)
     fun findBootstrapProfile(@Param("userId") userId: UUID): BootstrapProfile?
+
+    /** Home's own-profile summary without materializing the entity or its gender collection. */
+    @Query("""
+        select new com.reals.backend.controller.dto.HomeProfile(p.id, p.userId, p.status, p.displayName)
+        from Profile p where p.userId = :userId
+    """)
+    fun findHomeProfile(@Param("userId") userId: UUID): HomeProfile?
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Profile p where p.userId = :userId")

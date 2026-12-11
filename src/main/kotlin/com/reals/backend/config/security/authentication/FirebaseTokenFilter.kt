@@ -8,7 +8,7 @@ import com.google.firebase.auth.FirebaseAuthException
 import com.reals.backend.config.security.SecurityRoles
 import com.reals.backend.config.security.currentuser.CurrentUserAuthContext
 import com.reals.backend.domain.PenaltyType
-import com.reals.backend.domain.User
+import com.reals.backend.repository.AccountAccessState
 import com.reals.backend.domain.UserAuthOrigin
 import com.reals.backend.domain.UserStatus
 import com.reals.backend.service.AuthOriginPolicy
@@ -27,6 +27,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import java.time.OffsetDateTime
 
 @Component
 @Profile("local-firebase", "dev", "prod")
@@ -118,7 +119,10 @@ class FirebaseTokenFilter(
             val passwordTooling = signInProvider == FirebaseSignInProvider.PASSWORD &&
                 environmentExposurePolicy.devPasswordToolingAllowed() &&
                 (path.startsWith("/api/local-dev/") || path in setOf("/api/admin-auth/status", "/api/admin-auth/verify", "/api/admin-auth/revoke"))
-            val user = userService.findByFirebaseUid(decoded.uid)
+            // One autocommit statement reads the account and whether any ban is effective now.
+            // This per-request read is never cached across requests.
+            val now = OffsetDateTime.now()
+            val user = userService.findAccessStateByFirebaseUid(decoded.uid, now)
 
             // An existing Google-origin administrator may use a separately linked password only
             // on the opt-in tooling paths. The administrative eligibility checks below still apply.
@@ -137,8 +141,10 @@ class FirebaseTokenFilter(
                 return
             }
 
-            if (user?.status == UserStatus.ACTIVE) {
-                val effectiveBan = penaltyService.resolveEffectiveBan(userId = user.id)
+            if (user?.status == UserStatus.ACTIVE && user.hasEffectiveBan) {
+                // Only an account with an effective ban pays the exact type/expiry read. A ban that
+                // ended between both reads admits the request, as a later ordinary read would.
+                val effectiveBan = penaltyService.resolveEffectiveBan(userId = user.userId, now = now)
                 if (effectiveBan != null) {
                     if (
                         effectiveBan.type == PenaltyType.PERMANENT_BAN &&
@@ -147,7 +153,7 @@ class FirebaseTokenFilter(
                         SecurityContextHolder.getContext().authentication =
                             UsernamePasswordAuthenticationToken(
                                 CurrentUserAuthContext(
-                                    userId = user.id,
+                                    userId = user.userId,
                                     firebaseUid = decoded.uid,
                                     email = decoded.email,
                                     emailVerified = decoded.isEmailVerified,
@@ -183,7 +189,7 @@ class FirebaseTokenFilter(
                 SecurityContextHolder.getContext().authentication =
                     UsernamePasswordAuthenticationToken(
                         CurrentUserAuthContext(
-                            userId = user.id,
+                            userId = user.userId,
                             firebaseUid = decoded.uid,
                             email = decoded.email,
                             emailVerified = decoded.isEmailVerified,
@@ -202,7 +208,7 @@ class FirebaseTokenFilter(
                 val appId = request.getAttribute(FirebaseAppCheckFilter.VALID_APP_ID_ATTRIBUTE) as? String
                 val authTime = (decoded.claims["auth_time"] as? Number)?.toLong()
                 val identity = if (user != null && appId != null && authTime != null)
-                    AdminRequestIdentity(user.id, decoded.uid, decoded.email, decoded.isEmailVerified, signInProvider, authTime, appId,
+                    AdminRequestIdentity(user.userId, decoded.uid, decoded.email, decoded.isEmailVerified, signInProvider, authTime, appId,
                         if (passwordTooling) AdminGrantScope.DEV_TOOLING else AdminGrantScope.BACKOFFICE)
                     else null
                 val eligible = identity != null && adminAccessService?.eligible(identity) == true
@@ -235,7 +241,7 @@ class FirebaseTokenFilter(
                 } else {
                     UsernamePasswordAuthenticationToken(
                         CurrentUserAuthContext(
-                            userId = user.id,
+                            userId = user.userId,
                             firebaseUid = decoded.uid,
                             email = decoded.email,
                             emailVerified = decoded.isEmailVerified,
@@ -304,7 +310,7 @@ class FirebaseTokenFilter(
     }
 
     internal fun authoritiesForActiveUser(
-        user: User,
+        user: AccountAccessState,
         firebaseUid: String,
         firebaseEmail: String?,
         firebaseEmailVerified: Boolean

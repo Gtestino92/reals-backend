@@ -83,7 +83,7 @@ class MeHomeServiceTest {
         val matchIds = matches.map { it.id }
         stubOperationalState(userId, matches)
         Mockito.`when`(queueRepository.existsByUserId(userId)).thenReturn(false)
-        Mockito.`when`(matchmakingAvailabilityService.availabilityFor(userId, false))
+        Mockito.`when`(matchmakingAvailabilityService.availabilityFor(userId, false, null))
             .thenReturn(MatchmakingAvailability(canSearch = true, blockedReason = null))
         Mockito.`when`(chatDecisionRepository.findByMatchIdIn(matchIds))
             .thenReturn(
@@ -126,7 +126,7 @@ class MeHomeServiceTest {
         val userId = UUID.randomUUID()
         stubOperationalState(userId, emptyList())
         Mockito.`when`(queueRepository.existsByUserId(userId)).thenReturn(false)
-        Mockito.`when`(matchmakingAvailabilityService.availabilityFor(userId, false))
+        Mockito.`when`(matchmakingAvailabilityService.availabilityFor(userId, false, null))
             .thenReturn(MatchmakingAvailability(canSearch = true, blockedReason = null))
 
         service.getHome(userId)
@@ -996,7 +996,7 @@ class MeHomeServiceTest {
 
     private fun stubFullHome(userId: UUID) {
         Mockito.`when`(queueRepository.existsByUserId(userId)).thenReturn(false)
-        Mockito.`when`(matchmakingAvailabilityService.availabilityFor(userId, false))
+        Mockito.`when`(matchmakingAvailabilityService.availabilityFor(userId, false, null))
             .thenReturn(MatchmakingAvailability(canSearch = true, blockedReason = null))
     }
 

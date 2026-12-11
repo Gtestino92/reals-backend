@@ -453,8 +453,11 @@ class ChatMessageService(
 
     fun isReadableHistoryPairBlocked(chatId: UUID, userId: UUID): Boolean {
         chatAccessService.requireReadableMediaAccount(userId)
-        requireReadableMediaChat(chatId)
-        return chatAccessService.isChatPairBlocked(chatId)
+        // One read of the chat row in this recheck transaction serves both the readability check
+        // and the pair lookup; a missing chat still fails as CHAT_NOT_FOUND.
+        val chat = chatAccessService.findByIdOrThrow(chatId)
+        chatLifecycleService.validateChatReadable(chat)
+        return chatAccessService.isChatPairBlocked(chat)
     }
 
     private fun getMessagesMeasured(
