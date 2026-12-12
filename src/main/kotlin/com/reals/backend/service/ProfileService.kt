@@ -1,5 +1,6 @@
 package com.reals.backend.service
 
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.domain.AuditAggregateType
 import com.reals.backend.domain.AuditEventType
 import com.reals.backend.domain.Gender
@@ -27,6 +28,7 @@ import java.util.UUID
 @Service
 @Transactional
 class ProfileService(
+    private val phoneBenefits: PhoneVerificationBenefits,
     private val profileRepository: ProfileRepository,
     private val profilePhotoService: ProfilePhotoService,
     private val profileAuthenticityVerificationService: ProfileAuthenticityVerificationService,
@@ -38,7 +40,7 @@ class ProfileService(
     private val requireAuthenticityVerificationForActivation: Boolean
 ) {
     @Transactional(readOnly = true)
-    fun findBootstrapProfile(userId: UUID) = profileRepository.findBootstrapProfile(userId)
+    fun findBootstrapProfile(userId: UUID) = profileRepository.findBootstrapProfile(userId)?.copy(phoneVerified = phoneBenefits.badge(userId))
 
     fun findByUserId(userId: UUID): Profile? =
         profileRepository.findByUserId(userId)

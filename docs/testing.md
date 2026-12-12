@@ -398,3 +398,7 @@ The `bounded PostgreSQL intersection uses the owner index` test in `SharedContac
 ```
 
 The Web parser in `src/chat/contracts.ts` constructs its First Chat model from known fields. The Android client uses `ignoreUnknownKeys = true` in `AppContainer.kt`. Both can ignore the additive range. Live provider authorization, browser picker behavior, native permissions and dismissible display belong to client validation.
+
+### Verified phone benefits
+
+Run `PhoneVerificationPostgresIT` with Docker for association replacement/removal, participant badge privacy, batched JDBC reads and concurrent final Match admission. Run `EngagementCapacityPolicyTest` for score and ceiling cases. `HomeQueryCountIntegrationTest`, `RequestStatementBudgetPostgresIT` and `StartupReadsPostgresIT` cover shared-default statement budgets. Hosted DEV acceptance requires the configured Firebase test-number flow.

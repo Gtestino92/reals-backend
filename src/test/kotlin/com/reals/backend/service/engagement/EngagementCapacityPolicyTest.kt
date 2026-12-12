@@ -1,9 +1,11 @@
 package com.reals.backend.service.engagement
 
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.config.EngagementProperties
 import com.reals.backend.config.ReliabilityCapacityCurveProperties
 import com.reals.backend.config.ReliabilityCapacityProperties
 import com.reals.backend.service.reliability.ReliabilityScoreProvider
+import org.mockito.Mockito
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -13,6 +15,7 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 class EngagementCapacityPolicyTest {
+    private val benefits = Mockito.mock(PhoneVerificationBenefits::class.java)
 
     @Test
     fun `reliability disabled returns exact configured neutral caps without score lookup`() {
@@ -21,6 +24,7 @@ class EngagementCapacityPolicyTest {
             scores = emptyMap()
         )
         val policy = EngagementCapacityPolicy(
+            phoneBenefits = benefits,
             engagementProperties = EngagementProperties(
                 maxActiveMatches = 7,
                 maxActiveConnections = 5,
@@ -36,6 +40,24 @@ class EngagementCapacityPolicyTest {
         assertEquals(7, capacity.matchCap)
         assertEquals(5, capacity.connectionCap)
         assertEquals(0, provider.lookupCount)
+    }
+
+    @Test
+    fun `verified users receive at most one match slot across reliability scores`() {
+        val low = UUID.randomUUID()
+        val high = UUID.randomUUID()
+        val unverified = UUID.randomUUID()
+        val ids = listOf(low, high, unverified)
+        Mockito.doReturn(setOf(low, high)).`when`(benefits).bonusRecipients(ids)
+        val policy = EngagementCapacityPolicy(benefits, EngagementProperties(), FakeReliabilityScoreProvider(
+            enabled = true, scores = mapOf(low to -500.0, high to 500.0, unverified to -500.0)
+        ))
+        val capacities = policy.capacitiesFor(ids, fixedNow)
+        val base = policy.capacityForScore(-500.0)
+        assertEquals(base.copy(matchCap = base.matchCap + 1), capacities[low])
+        assertEquals(base, capacities[unverified])
+        assertEquals(policy.capacityForScore(500.0), capacities[high])
+        Mockito.verify(benefits).bonusRecipients(ids)
     }
 
     @Test
@@ -125,6 +147,7 @@ class EngagementCapacityPolicyTest {
                 }
         }
         val policy = EngagementCapacityPolicy(
+            phoneBenefits = benefits,
             engagementProperties = EngagementProperties(),
             reliabilityScoreProvider = provider
         )
@@ -145,6 +168,7 @@ class EngagementCapacityPolicyTest {
             )
         )
         val policy = EngagementCapacityPolicy(
+            phoneBenefits = benefits,
             engagementProperties = EngagementProperties(),
             reliabilityScoreProvider = provider
         )
@@ -253,6 +277,7 @@ class EngagementCapacityPolicyTest {
     private fun enabledPolicy(score: Double): EngagementCapacityPolicy {
         val userId = UUID.randomUUID()
         return EngagementCapacityPolicy(
+            phoneBenefits = benefits,
             engagementProperties = EngagementProperties(),
             reliabilityScoreProvider = FakeReliabilityScoreProvider(
                 enabled = true,

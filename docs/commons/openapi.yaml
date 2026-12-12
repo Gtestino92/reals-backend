@@ -2887,8 +2887,9 @@ components:
         reconciled: {type: boolean, description: True when the baseline version still matched at reconciliation.}
     BootstrapProfile:
       type: object
-      required: [id, userId, status, countryCode]
+      required: [phoneVerified, id, userId, status, countryCode]
       properties:
+        phoneVerified: { type: boolean }
         id: {type: string, format: uuid}
         userId: {type: string, format: uuid}
         status:
@@ -3280,8 +3281,9 @@ components:
           nullable: true
     PartnerSummaryResponse:
       type: object
-      required: [userId, profileId, displayName]
+      required: [phoneVerified, userId, profileId, displayName]
       properties:
+        phoneVerified: { type: boolean }
         userId: { type: string, format: uuid }
         profileId: { type: string, format: uuid }
         displayName: { type: string }
@@ -3396,8 +3398,9 @@ components:
           description: Final user-facing position. Holes across the set are allowed.
     ProfileResponse:
       type: object
-      required: [id, userId, displayName, birthDate, age, authenticityVerified, authenticityVerificationStatus, gender, lookingForGenders, intention, city, countryCode, preferredMinAge, preferredMaxAge, maxDistanceKm, status, photoCount, createdAt, updatedAt]
+      required: [phoneVerified, id, userId, displayName, birthDate, age, authenticityVerified, authenticityVerificationStatus, gender, lookingForGenders, intention, city, countryCode, preferredMinAge, preferredMaxAge, maxDistanceKm, status, photoCount, createdAt, updatedAt]
       properties:
+        phoneVerified: { type: boolean }
         id: { type: string, format: uuid }
         userId: { type: string, format: uuid }
         displayName: { type: string }
@@ -3624,6 +3627,7 @@ components:
       type: object
       description: Guarded partner profile. Exposes only user-declared city and canonical country code for location; excludes coordinates, queue/search location, distance and private matchmaking preferences. Existing visual-content access rules apply.
       required:
+        - phoneVerified
         - profileId
         - displayName
         - age
@@ -3637,6 +3641,7 @@ components:
         - partnerPersonalMessageRead
         - decisionRequiresPartnerPersonalMessageRead
       properties:
+        phoneVerified: { type: boolean }
         profileId: { type: string, format: uuid }
         displayName: { type: string }
         age: { type: integer }
@@ -3798,8 +3803,10 @@ components:
         defaultRegion: { type: string, nullable: true, minLength: 2, maxLength: 2, description: ISO 3166-1 alpha-2 dialing region for national input }
     PhoneVerificationStatus:
       type: object
-      required: [available, verified, supportedCountries, recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds, attemptTtlSeconds]
+      required: [publicBadgeEnabled, activeMatchBonusMax, available, verified, supportedCountries, recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds, attemptTtlSeconds]
       properties:
+        publicBadgeEnabled: { type: boolean }
+        activeMatchBonusMax: { type: integer, minimum: 0, maximum: 1, description: Configured potential bonus subject to the Match capacity ceiling }
         available: { type: boolean, description: False when disabled, unconfigured or failing closed during a key-version transition }
         verified: { type: boolean }
         provider: { type: string, enum: [FIREBASE], nullable: true }

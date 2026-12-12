@@ -21,6 +21,8 @@ class PhoneVerificationConfigurationTest {
     fun `defaults are disabled with centralized boundaries`() {
         val defaults = PhoneVerificationProperties()
         assertFalse(defaults.enabled)
+        assertFalse(defaults.publicBadgeEnabled)
+        assertEquals(0, defaults.activeMatchBonusMax)
         assertEquals(setOf("AR"), defaults.supportedRegions)
         assertEquals(Duration.ofMinutes(10), defaults.attemptTtl)
         assertEquals(Duration.ofMinutes(5), defaults.proofMaxAge)
@@ -49,6 +51,8 @@ class PhoneVerificationConfigurationTest {
 
     @Test
     fun `invalid boundaries are rejected at binding time`() {
+        assertFailsWith<IllegalArgumentException> { PhoneVerificationProperties(activeMatchBonusMax = -1) }
+        assertFailsWith<IllegalArgumentException> { PhoneVerificationProperties(activeMatchBonusMax = 2) }
         assertFailsWith<IllegalArgumentException> { PhoneVerificationProperties(attemptTtl = Duration.ZERO) }
         assertFailsWith<IllegalArgumentException> { PhoneVerificationProperties(supportedRegions = listOf("ARG")) }
         assertFailsWith<IllegalArgumentException> { PhoneVerificationProperties(recentAuthenticationMaxAge = Duration.ofHours(1)) }

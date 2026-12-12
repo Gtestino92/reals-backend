@@ -1,5 +1,6 @@
 package com.reals.backend.service.engagement
 
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.config.EngagementProperties
 import com.reals.backend.config.ReliabilityCapacityCurveProperties
 import com.reals.backend.service.reliability.ReliabilityScoreProvider
@@ -17,6 +18,7 @@ data class EffectiveEngagementCapacity(
 
 @Component
 class EngagementCapacityPolicy(
+    private val phoneBenefits: PhoneVerificationBenefits,
     private val engagementProperties: EngagementProperties,
     private val reliabilityScoreProvider: ReliabilityScoreProvider
 ) {
@@ -49,10 +51,14 @@ class EngagementCapacityPolicy(
                 distinctUserIds.associateWith { reliabilityScoreProvider.baseScore.toDouble() }
             }
 
+        val recipients = phoneBenefits.bonusRecipients(distinctUserIds)
         return distinctUserIds.associateWith { userId ->
-            capacityForScore(
+            val capacity = capacityForScore(
                 effectiveScore = scores[userId] ?: reliabilityScoreProvider.baseScore.toDouble()
             )
+            if (userId in recipients && capacity.matchCap < engagementProperties.reliabilityCapacity.match.max) {
+                capacity.copy(matchCap = capacity.matchCap + 1)
+            } else capacity
         }
     }
 

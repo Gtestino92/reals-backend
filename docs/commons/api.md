@@ -36,7 +36,7 @@ are intentionally deferred.
 - `POST /api/auth/password-reset`: public Firebase-bearer-optional password reset request. Body: `{ "email": "user@example.com" }`. Syntactically valid requests return `202 Accepted` with no account-existence, auth-origin, deletion-state or Firebase-delivery disclosure. App Check still applies when enforced.
   Eligible delivery is asynchronous through a bounded in-memory executor; `202` does not guarantee email delivery. Saturation, failure or shutdown can lose requests without changing the response. See `docs/security-mvp.md` for limits and shutdown semantics.
 - `GET /api/me`: fetch the authenticated user.
-- `GET /api/me/bootstrap` returns `account` as in `GET /api/me`, nullable `profile` (id, userId, status, countryCode), `legalStatus` and `currentDocuments` (the existing legal response objects). Status and definitions use the same configured document versions. An unprovisioned Firebase identity receives the existing 403 ACCESS_DENIED. Web must use the explicit provisioning flow. A pending-deletion account receives its recovery timestamps and null for all three other fields.
+- `GET /api/me/bootstrap` returns `account` as in `GET /api/me`, nullable `profile` (id, userId, status, countryCode, phoneVerified), `legalStatus` and `currentDocuments` (the existing legal response objects). Status and definitions use the same configured document versions. An unprovisioned Firebase identity receives the existing 403 ACCESS_DENIED. Web must use the explicit provisioning flow. A pending-deletion account receives its recovery timestamps and null for all three other fields.
 - `GET /api/me/home/snapshot` returns the full `home`, nullable owner `profile` (id, userId, status, displayName), `statusBefore` (the Home status response sampled before projection), nullable projected `nextRefreshAt` and Boolean `reconciled`. A matching baseline version allows the database update to clear dirty and replace the refresh boundary. On a version mismatch the update preserves the newer row. The returned status always describes the baseline, including its original deadline.
 - Web startup should fetch bootstrap, handle recovery, provisioning and required legal actions, then fetch the snapshot when eligible for Home. Use both refresh boundaries and the baseline server time in the existing deadline handling. On failed reconciliation recheck status before treating Home as current. Ordinary startup falls from seven GETs across five stages to two GETs across two stages. This removes repeated authenticated request checks, a separate status lookup, the extra owner profile fetch and editor photo lookups. Verify statement counts and cold/warm startup timing in DEV after Web integration, including time before the first request.
 - `GET /api/me/home`: fetch the authenticated user's current app state for home/navigation. Includes profile status, matchmaking availability, active interaction counts, pending actions, next steps and passive notices. Home is an explicit navigation contract; clients should not infer actions from raw match or connection states.
@@ -901,6 +901,10 @@ Optional, owner-only phone possession verification (not authentication, identity
 verification or KYC). Disabled by default and DEV-only; architecture, security boundary,
 key rotation and the Web handoff are in `../phone-verification.md`.
 
+Owner status and successful completion include `publicBadgeEnabled` and `activeMatchBonusMax`. These describe the available configuration. The maximum is a potential bonus subject to the reliability ceiling. Unavailable benefits return false and zero respectively.
+
+`ProfileResponse` (owner reads and mutations), bootstrap's nullable profile, `FirstChatResponse.partner`, Home partner summaries, and `VisualProfileResponse` include a required boolean `phoneVerified`. It describes the projected user and is false when the badge is disabled or verification is unavailable. The visual-profile route also serves authorized partners after visual approval. Only this boolean is shared. Ordinary participant and visual reveal checks still apply.
+
 Every request uses the ordinary primary credentials (`Authorization: Bearer <primary
 Firebase ID token>` from password or Google sign-in, plus `X-Firebase-AppCheck`). A
 Firebase phone-authenticated token is never accepted in `Authorization` (`401
@@ -924,6 +928,8 @@ objects with exactly the listed property, at most 8192 bytes.
 {
   "available": true,
   "verified": true,
+  "publicBadgeEnabled": false,
+  "activeMatchBonusMax": 0,
   "provider": "FIREBASE",
   "verifiedAt": "2026-12-01T12:00:00Z",
   "countryCode": "AR",

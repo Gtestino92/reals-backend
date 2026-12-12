@@ -86,12 +86,14 @@ data class ChatAudioPolicyResponse(
 }
 
 data class PartnerSummaryResponse(
+    val phoneVerified: Boolean,
     val userId: UUID,
     val profileId: UUID,
     val displayName: String
 ) {
     companion object {
-        fun from(profile: Profile) = PartnerSummaryResponse(
+        fun from(profile: Profile, phoneVerified: Boolean) = PartnerSummaryResponse(
+            phoneVerified = phoneVerified,
             userId = profile.userId,
             profileId = profile.id,
             displayName = profile.displayName
@@ -128,6 +130,7 @@ data class FirstChatResponse(
         fun from(
             chat: Chat,
             partner: Profile,
+            phoneVerified: Boolean,
             myDecision: ChatParticipantDecisionStatus,
             partnerDecision: ChatParticipantDecisionStatus,
             inactivityExpiresAt: OffsetDateTime?,
@@ -152,7 +155,7 @@ data class FirstChatResponse(
             lastMessageAt = chat.lastMessageAt,
             lastMessageSenderId = chat.lastMessageSenderId,
             inactivityExpiresAt = inactivityExpiresAt,
-            partner = PartnerSummaryResponse.from(partner),
+            partner = PartnerSummaryResponse.from(partner, phoneVerified),
             myDecision = myDecision,
             partnerDecision = partnerDecision,
             guidance = guidance,

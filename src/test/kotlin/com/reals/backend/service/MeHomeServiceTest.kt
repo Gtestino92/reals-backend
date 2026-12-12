@@ -1,5 +1,6 @@
 package com.reals.backend.service
 
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.controller.dto.HomeNextStepType
 import com.reals.backend.domain.Chat
 import com.reals.backend.domain.ChatContinueDecision
@@ -56,6 +57,7 @@ class MeHomeServiceTest {
     private val readMetrics = ReadMetrics(SimpleMeterRegistry())
 
     private val service = MeHomeService(
+        phoneBenefits = Mockito.mock(PhoneVerificationBenefits::class.java),
         profileRepository = profileRepository,
         queueRepository = queueRepository,
         matchRepository = matchRepository,

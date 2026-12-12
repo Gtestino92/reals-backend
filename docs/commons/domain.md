@@ -485,6 +485,7 @@ Chats can end through approval/normal completion, timeout, inactivity abandonmen
 
 - Optional owner-only phone possession verification (`../phone-verification.md`); not an authentication method and not a matchmaking requirement.
 - `phone_verifications`: at most one per user and one user per keyed number digest (shared-contact HMAC identifier); stores provider `FIREBASE`, country, last two digits and `verified_at`; no plaintext number. Never expires automatically.
+- The optional public badge and active Match bonus derive from the current, compatible association. Effective Match capacity is `min(reliabilityCapacity.match.max, existingMatchCap + applicableBonus)` for a bonus recipient, including when reliability scoring uses its disabled baseline. A replacement preserves the benefits. Removal releases no engagement locks and changes only future admissions. Connection and visual advancement caps are independent.
 - `phone_verification_attempts`: short-lived, owned by the user; outcomes `COMPLETED`, `SUPERSEDED`, `REMOVED`, `ACCOUNT_DELETED`; at most one open per user; usable while `now < expires_at`.
 - `phone_verification_proof_events`: consumed provider sign-in events (replay guard), retained only while still acceptable.
 - `phone_verification_key_state`: single HMAC key version shared by every association; a mismatch with configuration fails closed.

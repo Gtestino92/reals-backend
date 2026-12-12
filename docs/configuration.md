@@ -1110,6 +1110,8 @@ centralized in `PhoneVerificationProperties`; boundaries are allowed while
 
 | Property | Environment variable | Default |
 | --- | --- | --- |
+| `phone-verification.public-badge-enabled` | `PHONE_VERIFICATION_PUBLIC_BADGE_ENABLED` | `false`; enable independently in verification-enabled DEV |
+| `phone-verification.active-match-bonus-max` | `PHONE_VERIFICATION_ACTIVE_MATCH_BONUS_MAX` | `0`; accepts 0 or 1. The reliability Match maximum also applies |
 | `phone-verification.enabled` | `PHONE_VERIFICATION_ENABLED` | `false` (pinned `false` in `application-prod.yml`) |
 | `phone-verification.supported-regions` | `PHONE_VERIFICATION_SUPPORTED_REGIONS` | `AR` |
 | `phone-verification.attempt-ttl` | `PHONE_VERIFICATION_ATTEMPT_TTL` | `PT10M` (max 1 h) |

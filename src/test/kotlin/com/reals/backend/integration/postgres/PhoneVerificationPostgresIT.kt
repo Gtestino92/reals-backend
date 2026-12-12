@@ -1,10 +1,14 @@
 package com.reals.backend.integration.postgres
 
+import com.reals.backend.domain.ActiveEngagementLock
+import com.reals.backend.domain.EngagementType
+import com.reals.backend.service.engagement.EngagementCapacityPolicy
 import com.reals.backend.config.security.authentication.FirebaseSignInProvider
 import com.reals.backend.config.security.currentuser.CurrentUserAuthContext
 import com.reals.backend.config.security.hasNoStore
 import com.reals.backend.repository.PhoneVerificationRepository
 import com.reals.backend.service.exception.DomainConflictException
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.service.phone.PhoneProofVerifier
 import com.reals.backend.service.phone.PhoneVerificationError
 import com.reals.backend.service.phone.PhoneVerificationProvider
@@ -30,6 +34,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
@@ -58,10 +63,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @AutoConfigureMockMvc
-@Import(PhoneVerificationPostgresIT.ClockConfig::class)
+@Import(PhoneVerificationPostgresIT.ClockConfig::class, JdbcStatementRecorder.Config::class)
 @TestPropertySource(
     properties = [
         "phone-verification.enabled=true",
+        "phone-verification.public-badge-enabled=true",
+        "phone-verification.active-match-bonus-max=1",
         "shared-contacts.enabled=true",
         "shared-contacts.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         "shared-contacts.key-version=1",
@@ -71,6 +78,8 @@ import kotlin.test.assertTrue
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class PhoneVerificationPostgresIT : PostgresITBase() {
 
+    @Autowired lateinit var capacityPolicy: EngagementCapacityPolicy
+    @Autowired lateinit var benefits: PhoneVerificationBenefits
     @Autowired lateinit var mvc: MockMvc
     @Autowired lateinit var service: PhoneVerificationService
     @Autowired lateinit var repository: PhoneVerificationRepository
@@ -88,6 +97,106 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
         jdbcTemplate.execute("TRUNCATE TABLE phone_verification_proof_events, phone_verification_attempts, phone_verifications, phone_verification_key_state")
     }
 
+    @Test
+    fun `partner badges track current possession without revealing first chat details`() {
+        val pair = createMatchWithFirstChat()
+        val path = "/api/matches/${pair.matchId}/chat"
+        verify(pair.userBId, numberA)
+        val (badges, recording) = JdbcStatementRecorder.record {
+            benefits.badges(listOf(pair.userAId, pair.userBId, pair.userBId))
+        }
+        assertEquals(setOf(pair.userBId), badges)
+        assertEquals(1, recording.statementCount)
+        mvc.perform(get(path).with(principal(pair.userAId)))
+            .andExpect(status().isOk)
+            .andExpect(hasNoStore())
+            .andExpect(jsonPath("$.partner.phoneVerified").value(true))
+            .andExpect(jsonPath("$.partner.length()").value(4))
+        mvc.perform(get(path).with(principal(pair.userBId)))
+            .andExpect(jsonPath("$.partner.phoneVerified").value(false))
+        verify(pair.userBId, numberB)
+        mvc.perform(get("/api/me/profile").with(principal(pair.userBId)))
+            .andExpect(jsonPath("$.phoneVerified").value(true))
+        mvc.perform(get("/api/me/bootstrap").with(principal(pair.userBId)))
+            .andExpect(jsonPath("$.profile.phoneVerified").value(true))
+        mvc.perform(patch("/api/me/profile")
+            .with(principal(pair.userBId)).contentType(MediaType.APPLICATION_JSON).content("""{"bio":"Updated bio"}"""))
+            .andExpect(jsonPath("$.phoneVerified").value(true))
+        service.remove(pair.userBId, fresh())
+        mvc.perform(get(path).with(principal(pair.userAId)))
+            .andExpect(jsonPath("$.partner.phoneVerified").value(false))
+    }
+
+    @Test
+    fun `one bonus slot serializes competing admissions and survives removal as an existing match`() {
+        val user = createMatchWithFirstChat().userAId
+        val now = clock.instant().atOffset(ZoneOffset.UTC)
+        val baseline = capacityPolicy.capacityFor(user, now)
+        val matchType = EngagementType.MATCH
+        repeat(baseline.matchCap - 1) {
+            lockRepository.save(ActiveEngagementLock(userId = user, engagementId = UUID.randomUUID(), engagementType = matchType))
+        }
+        assertFailsWith<DomainConflictException> { enqueueForMatchmaking(user) }
+        verify(user, numberA)
+        assertEquals(baseline.copy(matchCap = baseline.matchCap + 1), capacityPolicy.capacityFor(user, now))
+        enqueueForMatchmaking(user)
+        service.remove(user, fresh())
+        matchmakingService.removeAdmissionCappedQueueEntries(user, owner())
+        assertFalse(matchmakingQueueRepository.existsByUserId(user))
+        verify(user, numberB)
+        enqueueForMatchmaking(user)
+        val partners = listOf(owner(), owner())
+        val results = runConcurrently(partners.map { partner ->
+            Callable { runCatching { matchService.createMatch(user, partner) } }
+        })
+        assertEquals(1, results.count { it.isSuccess })
+        assertEquals("ACTIVE_MATCH_LIMIT_REACHED", (results.single { it.isFailure }.exceptionOrNull() as DomainConflictException).code.name)
+        val match = results.single { it.isSuccess }.getOrThrow()
+        service.remove(user, fresh())
+        assertEquals(baseline, capacityPolicy.capacityFor(user, now))
+        assertTrue(matchRepository.existsById(match.id))
+        assertEquals(baseline.matchCap + 1, lockRepository.countByUserIdAndEngagementType(user, matchType))
+        assertFailsWith<DomainConflictException> { enqueueForMatchmaking(user) }
+    }
+
+    @Test
+    fun `visual badge uses partner identity and honors visual access controls`() {
+        val pair = createMatchInVisualPhase()
+        val path = "/api/matches/${pair.matchId}/visual-profile"
+        verify(pair.userBId, numberA)
+        mvc.perform(get(path).with(principal(pair.userAId)))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.phoneVerified").value(true))
+            .andExpect(jsonPath("$.verifiedAt").doesNotExist())
+            .andExpect(jsonPath("$.lastDigits").doesNotExist())
+        mvc.perform(get(path).with(principal(owner())))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.phoneVerified").doesNotExist())
+        mvc.perform(post("/api/matches/${pair.matchId}/block").with(principal(pair.userAId)))
+            .andExpect(status().isCreated)
+        mvc.perform(get(path).with(principal(pair.userBId)))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.phoneVerified").doesNotExist())
+    }
+
+    @Test
+    fun `an effective ban prevents a verified account from entering a match`() {
+        val user = createMatchWithFirstChat().userAId
+        verify(user, numberA)
+        penaltyService.createTemporaryPenalty(user, "fixture", Duration.ofHours(1))
+        assertEquals("ACTIVE_PENALTY", assertFailsWith<DomainConflictException> { enqueueForMatchmaking(user) }.code.name)
+        assertEquals("ACTIVE_PENALTY", assertFailsWith<DomainConflictException> { matchService.createMatch(user, owner()) }.code.name)
+    }
+
+    @Test
+    fun `approved connection keeps guarded partner badge access`() {
+        val pair = createConnectionInSchedulingPhase()
+        verify(pair.userBId, numberA)
+        mvc.perform(get("/api/matches/${pair.matchId}/visual-profile").with(principal(pair.userAId)))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.phoneVerified").value(true))
+    }
+
     // ---- HTTP contract ------------------------------------------------------------------------------
 
     @Test
@@ -97,6 +206,8 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
             .andExpect(status().isOk)
             .andExpect(hasNoStore())
             .andExpect(jsonPath("$.available").value(true))
+            .andExpect(jsonPath("$.publicBadgeEnabled").value(true))
+            .andExpect(jsonPath("$.activeMatchBonusMax").value(1))
             .andExpect(jsonPath("$.verified").value(false))
             .andExpect(jsonPath("$.supportedCountries[0]").value("AR"))
             .andExpect(jsonPath("$.attemptTtlSeconds").value(600))
@@ -468,6 +579,8 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
         jdbcTemplate.update("update phone_verification_key_state set key_version = 2 where id = 1")
         // Configured version 1 now differs from the stored version 2.
         assertFalse(service.status(user).available)
+        assertFalse(service.status(user).publicBadgeEnabled)
+        assertEquals(0, service.status(user).activeMatchBonusMax)
         assertCode("PHONE_VERIFICATION_UNAVAILABLE") { service.start(user, fresh(), numberA) }
         // The foreign key rejects associations under any other key version even if application checks are bypassed.
         assertFailsWith<DataIntegrityViolationException> { insert(owner(), contactIdentifier(numberB)) }

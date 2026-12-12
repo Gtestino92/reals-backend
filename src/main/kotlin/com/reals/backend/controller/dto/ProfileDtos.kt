@@ -116,6 +116,7 @@ data class CreateProfileRequest(
 )
 
 data class ProfileResponse(
+    val phoneVerified: Boolean,
     val id: UUID,
     val userId: UUID,
     val displayName: String,
@@ -140,8 +141,10 @@ data class ProfileResponse(
     companion object {
         fun from(
             profile: Profile,
+            phoneVerified: Boolean,
             photoCount: Int = 0
         ) = ProfileResponse(
+            phoneVerified = phoneVerified,
             id = profile.id,
             userId = profile.userId,
             displayName = profile.displayName,
@@ -202,6 +205,7 @@ data class PhotoResponse(
  * Does NOT expose userId to prevent cross-referencing outside the app.
  */
 data class VisualProfileResponse(
+    val phoneVerified: Boolean,
     val profileId: UUID,
     val displayName: String,
     val age: Int,
@@ -220,6 +224,7 @@ data class VisualProfileResponse(
     companion object {
         fun from(
             profile: Profile,
+            phoneVerified: Boolean,
             photos: List<PhotoResponse>,
             myPersonalMessageSubmitted: Boolean,
             partnerPersonalMessageSubmitted: Boolean,
@@ -229,6 +234,7 @@ data class VisualProfileResponse(
             affinityIndicators: List<VisualReviewAffinityIndicator> = emptyList(),
             profileQuestions: List<PublicProfileQuestionResponse> = emptyList()
         ) = VisualProfileResponse(
+            phoneVerified = phoneVerified,
             profileId = profile.id,
             displayName = profile.displayName,
             age = Period.between(profile.birthDate, LocalDate.now()).years,

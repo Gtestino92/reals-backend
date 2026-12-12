@@ -1,5 +1,6 @@
 package com.reals.backend.service.phone
 
+import com.reals.backend.service.HomeStateInvalidationService
 import com.reals.backend.config.PhoneVerificationProperties
 import com.reals.backend.config.SharedContactsProperties
 import com.reals.backend.repository.PhoneAssociationRow
@@ -43,6 +44,7 @@ import java.util.UUID
  */
 @Service
 class PhoneVerificationService(
+    private val homeInvalidation: HomeStateInvalidationService,
     private val properties: PhoneVerificationProperties,
     private val sharedContacts: SharedContactsProperties,
     private val repository: PhoneVerificationRepository,
@@ -118,6 +120,7 @@ class PhoneVerificationService(
             if (repository.findAssociation(userId) != null) {
                 if (!recentlyAuthenticated(primary, now)) throw PhoneVerificationError.recentAuthenticationRequired()
                 repository.deleteAssociation(userId)
+                invalidateCapacity(userId)
             }
             // Pending attempts could otherwise restore the removed association.
             repository.closeOpenAttempts(userId, PhoneAttemptOutcome.REMOVED, now.atUtc())
@@ -186,7 +189,12 @@ class PhoneVerificationService(
         }
         check(repository.closeAttempt(attemptId, PhoneAttemptOutcome.COMPLETED, nowAt) == 1)
         cleanup(nowAt)
+        if (current == null) invalidateCapacity(userId)
         return toStatus(repository.findAssociation(userId), available = true)
+    }
+
+    private fun invalidateCapacity(userId: UUID) {
+        if (properties.enabled && properties.activeMatchBonusMax > 0) homeInvalidation.bump(userId, "phone_capacity_changed")
     }
 
     private fun validateAttempt(attempt: com.reals.backend.repository.PhoneVerificationAttemptRow?, userId: UUID, now: Instant) {
@@ -234,6 +242,8 @@ class PhoneVerificationService(
 
     private fun toStatus(association: PhoneAssociationRow?, available: Boolean) = PhoneVerificationStatus(
         available = available,
+        publicBadgeEnabled = available && properties.publicBadgeEnabled,
+        activeMatchBonusMax = if (available) properties.activeMatchBonusMax else 0,
         verified = association != null,
         provider = association?.let { PhoneVerificationProvider.valueOf(it.provider) },
         verifiedAt = association?.verifiedAt?.withOffsetSameInstant(ZoneOffset.UTC),
