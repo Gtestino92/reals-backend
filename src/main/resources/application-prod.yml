@@ -191,6 +191,10 @@ engagement:
 user-reliability:
   enabled: ${USER_RELIABILITY_ENABLED:true}
 
+# DEV-only feature: never enabled from the environment in prod (startup also refuses it).
+phone-verification:
+  enabled: false
+
 firebase:
   service-account-path: ${FIREBASE_SERVICE_ACCOUNT_PATH:}
   service-account-json: ${FIREBASE_SERVICE_ACCOUNT_JSON:}

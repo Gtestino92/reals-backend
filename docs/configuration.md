@@ -1101,3 +1101,31 @@ The authenticated `audio-url-refresh` bucket is shared across all chats and mess
 | `audio-url-refresh-refill-period-seconds` | `RATE_LIMIT_AUDIO_URL_REFRESH_REFILL_PERIOD_SECONDS` | 60 |
 
 The existing pre-authentication IP limit also applies. Exhaustion returns HTTP 429 and `Retry-After` in seconds.
+
+## Phone verification
+
+Independent phone possession verification (`phone-verification.md`). All values are
+centralized in `PhoneVerificationProperties`; boundaries are allowed while
+`now < start + duration` and expired at equality.
+
+| Property | Environment variable | Default |
+| --- | --- | --- |
+| `phone-verification.enabled` | `PHONE_VERIFICATION_ENABLED` | `false` (pinned `false` in `application-prod.yml`) |
+| `phone-verification.supported-regions` | `PHONE_VERIFICATION_SUPPORTED_REGIONS` | `AR` |
+| `phone-verification.attempt-ttl` | `PHONE_VERIFICATION_ATTEMPT_TTL` | `PT10M` (max 1 h) |
+| `phone-verification.proof-max-age` | `PHONE_VERIFICATION_PROOF_MAX_AGE` | `PT5M` (Firebase phone `auth_time`) |
+| `phone-verification.proof-clock-skew` | `PHONE_VERIFICATION_PROOF_CLOCK_SKEW` | `PT60S` |
+| `phone-verification.recent-authentication-max-age` | `PHONE_VERIFICATION_RECENT_AUTHENTICATION_MAX_AGE` | `PT5M` (primary `auth_time`) |
+| `phone-verification.daily-attempts` | `PHONE_VERIFICATION_DAILY_ATTEMPTS` | `10` per account per rolling 24 h |
+| `phone-verification.max-proof-length` | `PHONE_VERIFICATION_MAX_PROOF_LENGTH` | `4096` |
+| `phone-verification.max-body-bytes` | `PHONE_VERIFICATION_MAX_BODY_BYTES` | `8192` |
+| `phone-verification.cleanup-batch-size` | `PHONE_VERIFICATION_CLEANUP_BATCH_SIZE` | `100` |
+| `security.rate-limit.phone-verification-capacity` / `-refill-tokens` / `-refill-period-seconds` | `RATE_LIMIT_PHONE_VERIFICATION_*` | `10` / `10` / `600` |
+
+Startup guardrails (`PhoneVerificationConfiguration`) refuse enabled verification in
+`prod`, without `SHARED_CONTACTS_ENABLED=true` and a valid `SHARED_CONTACTS_SECRET`
+(verified numbers reuse the shared-contact HMAC identifier and key version), and with
+`FIREBASE_AUTH_EMULATOR_HOST` outside local profiles. The Firebase proof verifier exists
+only in `local-firebase`, `dev` and `prod`. Rotating the shared-contact key requires the
+phone-verification purge in `phone-verification.md#hmac-key-rotation` within the same
+drained maintenance window; until then the feature fails closed.

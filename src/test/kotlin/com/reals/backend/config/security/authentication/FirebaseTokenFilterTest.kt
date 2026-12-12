@@ -832,6 +832,127 @@ class FirebaseTokenFilterTest {
         Mockito.verify(firebaseAuth, Mockito.times(1)).verifyIdToken("cached-token", true)
     }
 
+    @Test
+    fun `phone-authenticated tokens never authenticate ordinary, provisioning or administrative requests`() {
+        val phoneToken = phoneClaimsToken(uid = "aux-phone", providerValue = "phone", identities = mapOf("phone" to listOf("+5491123456781")))
+        `when`(firebaseTokenAuthenticationVerifier.verify("phone-token")).thenReturn(phoneToken)
+        `when`(firebaseTokenAuthenticationVerifier.verifyAdministrative("phone-token")).thenReturn(phoneToken)
+        // Even when the phone sign-in resolves to an existing Reals user's UID (phone linked to a primary identity).
+        `when`(userService.findAccessStateByFirebaseUid(eqString("aux-phone"), anyOffsetDateTime()))
+            .thenReturn(user(firebaseUid = "aux-phone", email = null))
+
+        listOf(
+            "GET" to "/api/me",
+            "POST" to "/api/me/provision",
+            "GET" to "/api/me/phone-verification",
+            "POST" to "/api/me/phone-verification/attempts",
+            "GET" to "/api/admin-auth/status",
+            "GET" to "/api/admin/diagnostics/matchmaking"
+        ).forEach { (method, path) ->
+            val response = MockHttpServletResponse()
+            val chain = MockFilterChain()
+            prodFilter.doFilter(authorizedRequest(method, path, "phone-token"), response, chain)
+            assertEquals(401, response.status, path)
+            assertTrue(response.contentAsString.contains("UNSUPPORTED_AUTH_PROVIDER"), path)
+            assertEquals(null, chain.request, path)
+            assertEquals(null, SecurityContextHolder.getContext().authentication, path)
+        }
+    }
+
+    @Test
+    fun `phone-linked identities cannot provision a Reals account`() {
+        // An auxiliary phone account that later linked a password credential, then signs in by password.
+        val linked = phoneClaimsToken(
+            uid = "aux-linked",
+            providerValue = "password",
+            identities = mapOf("phone" to listOf("+5491123456781"), "email" to listOf("aux@example.com"))
+        )
+        `when`(firebaseTokenAuthenticationVerifier.verify("linked-token")).thenReturn(linked)
+        `when`(userService.findAccessStateByFirebaseUid(eqString("aux-linked"), anyOffsetDateTime())).thenReturn(null)
+
+        val response = MockHttpServletResponse()
+        val chain = MockFilterChain()
+        prodFilter.doFilter(authorizedRequest("POST", "/api/me/provision", "linked-token"), response, chain)
+
+        assertEquals(401, response.status)
+        assertTrue(response.contentAsString.contains("AUTH_METHOD_NOT_ALLOWED"))
+        assertEquals(null, chain.request)
+    }
+
+    @Test
+    fun `unlinked password and google tokens still provision and carry primary auth time`() {
+        listOf("password", "google.com").forEach { provider ->
+            val token = phoneClaimsToken(uid = "fresh-$provider", providerValue = provider, identities = mapOf("email" to listOf("x@example.com")))
+            `when`(firebaseTokenAuthenticationVerifier.verify("token-$provider")).thenReturn(token)
+            `when`(userService.findAccessStateByFirebaseUid(eqString("fresh-$provider"), anyOffsetDateTime())).thenReturn(null)
+            val response = MockHttpServletResponse()
+            prodFilter.doFilter(authorizedRequest("POST", "/api/me/provision", "token-$provider"), response, MockFilterChain())
+            assertEquals(200, response.status)
+            val principal = SecurityContextHolder.getContext().authentication!!.principal as FirebasePrincipal
+            assertEquals("fresh-$provider", principal.uid)
+            SecurityContextHolder.clearContext()
+        }
+
+        val existing = phoneClaimsToken(uid = "existing", providerValue = "password", identities = mapOf("email" to listOf("x@example.com")))
+        `when`(firebaseTokenAuthenticationVerifier.verify("existing-token")).thenReturn(existing)
+        `when`(userService.findAccessStateByFirebaseUid(eqString("existing"), anyOffsetDateTime()))
+            .thenReturn(user(firebaseUid = "existing", email = "x@example.com"))
+        prodFilter.doFilter(authorizedRequest("GET", "/api/me/phone-verification", "existing-token"), MockHttpServletResponse(), MockFilterChain())
+        val context = SecurityContextHolder.getContext().authentication!!.principal as CurrentUserAuthContext
+        assertEquals(java.time.Instant.ofEpochSecond(PRIMARY_AUTH_TIME), context.authTime)
+    }
+
+    @Test
+    fun `existing users with a linked phone keep ordinary access but never administrative access`() {
+        val adminAccessService = mock(com.reals.backend.adminauth.AdminAccessService::class.java)
+        `when`(adminAccessService.eligible(Mockito.any() ?: anyIdentity())).thenReturn(true)
+        val filter = FirebaseTokenFilter(
+            EnvironmentExposurePolicy.forActiveProfiles("prod"), userService, penaltyService,
+            firebaseTokenAuthenticationVerifier, adminAccessService
+        )
+        fun adminStatus(identities: Map<String, Any>): Int {
+            val token = phoneClaimsToken(uid = "admin-uid", providerValue = "google.com", identities = identities)
+            `when`(firebaseTokenAuthenticationVerifier.verifyAdministrative("admin-token")).thenReturn(token)
+            `when`(firebaseTokenAuthenticationVerifier.verify("admin-token")).thenReturn(token)
+            `when`(userService.findAccessStateByFirebaseUid(eqString("admin-uid"), anyOffsetDateTime()))
+                .thenReturn(user(firebaseUid = "admin-uid", email = "admin@example.com", authOrigin = UserAuthOrigin.GOOGLE))
+            val request = authorizedRequest("GET", "/api/admin-auth/status", "admin-token").apply {
+                setAttribute(com.reals.backend.config.security.appcheck.FirebaseAppCheckFilter.VALID_APP_ID_ATTRIBUTE, "1:1:web:abc")
+            }
+            val response = MockHttpServletResponse()
+            filter.doFilter(request, response, MockFilterChain())
+            SecurityContextHolder.clearContext()
+            return response.status
+        }
+
+        assertEquals(200, adminStatus(mapOf("google.com" to listOf("1"))))
+        assertEquals(403, adminStatus(mapOf("google.com" to listOf("1"), "phone" to listOf("+5491123456781"))))
+
+        val ordinary = MockHttpServletResponse()
+        filter.doFilter(authorizedRequest("GET", "/api/me", "admin-token"), ordinary, MockFilterChain())
+        assertEquals(200, ordinary.status)
+    }
+
+    private fun anyIdentity(): com.reals.backend.adminauth.AdminRequestIdentity =
+        com.reals.backend.adminauth.AdminRequestIdentity(
+            UUID.randomUUID(), "x", null, false, FirebaseSignInProvider.GOOGLE, 0, "app",
+            com.reals.backend.adminauth.AdminGrantScope.BACKOFFICE
+        )
+
+    private fun phoneClaimsToken(uid: String, providerValue: String, identities: Map<String, Any>): FirebaseToken {
+        val token = mock(FirebaseToken::class.java)
+        `when`(token.uid).thenReturn(uid)
+        `when`(token.email).thenReturn(null)
+        `when`(token.isEmailVerified).thenReturn(false)
+        `when`(token.claims).thenReturn(
+            mapOf(
+                "firebase" to mapOf("sign_in_provider" to providerValue, "identities" to identities),
+                "auth_time" to PRIMARY_AUTH_TIME
+            )
+        )
+        return token
+    }
+
     @Suppress("UNUSED_PARAMETER")
     private fun user(
         firebaseUid: String,
@@ -891,6 +1012,10 @@ class FirebaseTokenFilterTest {
         MockHttpServletRequest(method, path).apply {
             addHeader("Authorization", "Bearer $token")
         }
+
+    private companion object {
+        const val PRIMARY_AUTH_TIME = 1_796_000_000L
+    }
 
     private class FakeTicker : Ticker {
         override fun read(): Long = 0

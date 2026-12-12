@@ -347,6 +347,23 @@ no existing migration or Flyway history was changed. This does not exercise sepa
 backend processes or real Firebase infrastructure; concurrency uses independent transactions
 against PostgreSQL. The unrestricted test suite was not run.
 
+## Focused phone verification verification
+
+Phone verification (`phone-verification.md`) mocks every provider interaction; no SMS is
+sent and no Firebase connectivity is needed.
+
+```text
+./mvnw -Dtest=PhoneVerificationPostgresIT,PhoneVerificationDisabledIntegrationTest,FirebasePhoneProofVerifierTest,PhoneVerificationConfigurationTest,FirebaseTokenFilterTest test
+```
+
+`PhoneVerificationPostgresIT` needs Docker (Testcontainers PostgreSQL) and covers the
+HTTP contract, exact attempt/proof/recent-authentication boundaries with an injected
+clock, replay across attempts, accounts and refreshed tokens, concurrent claims and
+completion/removal races, the unique-digest and key-version foreign-key backstops,
+account deletion/restoration/finalization and the absence of plaintext numbers or tokens.
+`FirebaseTokenFilterTest` covers rejection of phone-authenticated tokens on ordinary,
+provisioning and administrative routes and the phone-linked identity policy.
+
 ## Shared-contact synthetic PostgreSQL measurements
 
 A local PostgreSQL 16 Docker fixture contained 501 synthetic owners, ten common identifiers and otherwise owner-specific SHA-256 fixture bytes. The evaluated window was one anchor and 50 eligible partners. After VACUUM ANALYZE, three EXPLAIN (ANALYZE, BUFFERS) executions of the repository intersection produced the following results. The primary key index supplied the anchor once and one index-only scan per candidate inside a single SQL statement.

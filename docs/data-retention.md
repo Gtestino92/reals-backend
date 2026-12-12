@@ -132,3 +132,15 @@ scheduling are enabled, an hourly bounded job removes expired records; backlog
 can extend physical retention until later batches. Disabling the feature pauses
 collection and cleanup; retirement requires a reviewed purge. HMAC rotation,
 backups and ingress logs require separate operational policies.
+
+## Phone verification data
+
+`phone_verifications` holds a keyed number digest, country, last two digits, provider and
+verification time until the owner removes it or account deletion is finalized; it stays
+reserved during the recovery window. `phone_verification_attempts` (digest, timestamps,
+outcome) are removed by bounded cleanup once older than 24 hours and at finalization.
+`phone_verification_proof_events` hold only an event digest until
+`auth_time + proof-max-age + 10 minutes`. Cleanup runs opportunistically on start and
+completion; idle periods can extend physical retention. No plaintext number, OTP, token
+or Firebase UID is stored. Auxiliary Firebase phone accounts and SMS logs are retained
+by Google outside Reals' deletion flow; see `phone-verification.md#9-provider-data-processing-and-privacy-notice`.

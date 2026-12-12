@@ -141,6 +141,18 @@ class FirebaseTokenFilter(
                 return
             }
 
+            // Phone-linked Firebase identities (auxiliary phone-verification accounts that later acquired a
+            // password or Google credential) can never become primary Reals identities.
+            if (user == null && FirebaseTokenClaims.phoneLinked(decoded)) {
+                SecurityContextHolder.clearContext()
+                writeUnauthorized(
+                    response = response,
+                    code = "AUTH_METHOD_NOT_ALLOWED",
+                    message = "Authentication method is not allowed for this account"
+                )
+                return
+            }
+
             if (user?.status == UserStatus.ACTIVE && user.hasEffectiveBan) {
                 // Only an account with an effective ban pays the exact type/expiry read. A ban that
                 // ended between both reads admits the request, as a later ordinary read would.
@@ -157,7 +169,8 @@ class FirebaseTokenFilter(
                                     firebaseUid = decoded.uid,
                                     email = decoded.email,
                                     emailVerified = decoded.isEmailVerified,
-                                    signInProvider = signInProvider
+                                    signInProvider = signInProvider,
+                                    authTime = FirebaseTokenClaims.authTime(decoded)
                                 ),
                                 null,
                                 listOf(SimpleGrantedAuthority(SecurityRoles.ROLE_USER))
@@ -193,7 +206,8 @@ class FirebaseTokenFilter(
                             firebaseUid = decoded.uid,
                             email = decoded.email,
                             emailVerified = decoded.isEmailVerified,
-                            signInProvider = signInProvider
+                            signInProvider = signInProvider,
+                            authTime = FirebaseTokenClaims.authTime(decoded)
                         ),
                         null,
                         listOf(SimpleGrantedAuthority(SecurityRoles.ROLE_USER))
@@ -211,7 +225,9 @@ class FirebaseTokenFilter(
                     AdminRequestIdentity(user.userId, decoded.uid, decoded.email, decoded.isEmailVerified, signInProvider, authTime, appId,
                         if (passwordTooling) AdminGrantScope.DEV_TOOLING else AdminGrantScope.BACKOFFICE)
                     else null
-                val eligible = identity != null && adminAccessService?.eligible(identity) == true
+                // Fail closed: administrative access never accepts a phone-linked Firebase identity.
+                val eligible = identity != null && !FirebaseTokenClaims.phoneLinked(decoded) &&
+                    adminAccessService?.eligible(identity) == true
                 var grantError: String? = "ADMIN_ACCESS_DENIED"
                 if (eligible) {
                     request.setAttribute("reals.admin.identity", identity)
@@ -245,7 +261,8 @@ class FirebaseTokenFilter(
                             firebaseUid = decoded.uid,
                             email = decoded.email,
                             emailVerified = decoded.isEmailVerified,
-                            signInProvider = signInProvider
+                            signInProvider = signInProvider,
+                            authTime = FirebaseTokenClaims.authTime(decoded)
                         ),
                         null,
                         authoritiesForActiveUser(
