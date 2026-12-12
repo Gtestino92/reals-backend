@@ -1,5 +1,6 @@
 package com.reals.backend.integration.postgres
 
+import com.reals.backend.domain.Gender
 import com.reals.backend.domain.ActiveEngagementLock
 import com.reals.backend.domain.EngagementType
 import com.reals.backend.service.engagement.EngagementCapacityPolicy
@@ -66,6 +67,8 @@ import kotlin.test.assertTrue
 @Import(PhoneVerificationPostgresIT.ClockConfig::class, JdbcStatementRecorder.Config::class)
 @TestPropertySource(
     properties = [
+        "matchmaking.ranking.mode=PROBABILISTIC_WEIGHTED",
+        "matchmaking.ranking.verified-phone.mode=ACTIVE",
         "phone-verification.enabled=true",
         "phone-verification.public-badge-enabled=true",
         "phone-verification.active-match-bonus-max=1",
@@ -87,6 +90,106 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
     @Autowired lateinit var transactions: TransactionTemplate
 
     @MockitoBean lateinit var verifier: PhoneProofVerifier
+
+    @Autowired lateinit var phoneRanking: com.reals.backend.service.matching.VerifiedPhoneRanking
+    @Autowired lateinit var preferences: com.reals.backend.service.matching.MatchmakingPreferences
+
+    @Test
+    fun `phone ranking reads one bounded window and observes current ownership and preferences`() {
+        val anchor = owner()
+        val partner = owner()
+        val window = listOf(partner) + List(99) { UUID.randomUUID() }
+        fun weight(statements: Int): Double {
+            val (weights, sql) = JdbcStatementRecorder.record { phoneRanking.weights(anchor, window) }
+            assertEquals(statements, sql.statementCount)
+            return weights.getValue(partner)
+        }
+        assertEquals(0.0, weight(1))
+        assertFalse(preferences.get(anchor).preferVerifiedPhone)
+        val path = "/api/me/matchmaking-preferences"
+        repeat(2) {
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                .with(principal(anchor)).contentType(MediaType.APPLICATION_JSON).content("""{"preferVerifiedPhone":true}"""))
+                .andExpect(status().isOk).andExpect(hasNoStore())
+                .andExpect(jsonPath("$.verifiedPhonePreferenceAvailable").value(true))
+                .andExpect(jsonPath("$.preferVerifiedPhone").value(true))
+        }
+        assertEquals(0.0, weight(2))
+        verify(partner, numberA)
+        preferences.update(partner, true)
+        assertEquals(kotlin.math.ln1p(0.5), weight(2))
+        verify(anchor, numberB)
+        assertEquals(2 * kotlin.math.ln1p(0.5), weight(2))
+        service.remove(partner, fresh())
+        assertEquals(kotlin.math.ln1p(0.5), weight(2))
+        preferences.update(partner, false)
+        assertEquals(0.0, weight(2))
+        userService.deleteUser(anchor)
+        assertFailsWith<DomainConflictException> { preferences.update(anchor, false) }
+        userService.reactivateUser(anchor)
+        assertTrue(preferences.get(anchor).preferVerifiedPhone)
+        userService.deleteUser(anchor)
+        userService.finalizeAccountDeletionNow(anchor)
+        assertFalse(preferences.get(anchor).preferVerifiedPhone)
+    }
+
+    @Test
+    fun `verified incompatible blocked and penalized candidates leave ordinary unverified partners eligible`() {
+        fun participant(label: String, gender: Gender, target: Gender) =
+            createActiveProfile("$label@example.invalid", label, gender, setOf(target))
+        val anchor = participant("Anchor", Gender.FEMALE, Gender.MALE)
+        val incompatible = participant("Incompatible", Gender.FEMALE, Gender.MALE)
+        val blocked = participant("Blocked", Gender.MALE, Gender.FEMALE)
+        val penalized = participant("Penalized", Gender.MALE, Gender.FEMALE)
+        val eligible = listOf(participant("First", Gender.MALE, Gender.FEMALE),
+            participant("Second", Gender.MALE, Gender.FEMALE))
+        preferences.update(anchor, true)
+        verify(incompatible, numberA)
+        verify(blocked, numberB)
+        verify(penalized, "+5491123456783")
+        (listOf(anchor, incompatible, blocked, penalized) + eligible).forEach { enqueueForMatchmaking(it) }
+        jdbcTemplate.update("""
+            insert into user_blocks (id, blocker_user_id, blocked_user_id, source, created_at)
+            values (?, ?, ?, 'MANUAL', now())
+        """.trimIndent(), UUID.randomUUID(), blocked, anchor)
+        jdbcTemplate.update("""
+            insert into penalties (id, user_id, reason, type, expires_at, active, created_at)
+            values (?, ?, 'fixture', 'TEMPORARY_BAN', now() + interval '1 year', true, now())
+        """.trimIndent(), UUID.randomUUID(), penalized)
+        assertEquals(1, matchmakingProcessorService.process(maxPairsPerRun = 1).matchesCreated)
+        val match = matchRepository.findAll().single()
+        assertTrue(anchor in setOf(match.userAId, match.userBId))
+        assertEquals(1, eligible.count { it == match.userAId || it == match.userBId })
+    }
+
+    @Test
+    fun phoneRankingUsesCurrentKeyIndependentlyOfBadgeAndCapacity(
+        @Autowired keys: com.reals.backend.config.SharedContactsProperties,
+        @Autowired verifierProvider: org.springframework.beans.factory.ObjectProvider<PhoneProofVerifier>,
+        @Autowired jdbc: org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate,
+        @Autowired saved: com.reals.backend.repository.MatchmakingPreferenceRepository,
+        @Autowired rankingConfig: com.reals.backend.config.MatchmakingRankingProperties
+    ) {
+        val anchor = owner()
+        val partner = owner()
+        preferences.update(anchor, true)
+        verify(partner, numberA)
+        for (badge in listOf(false, true)) for (capacity in 0..1) {
+            val settings = com.reals.backend.config.PhoneVerificationProperties(
+                enabled = true, publicBadgeEnabled = badge, activeMatchBonusMax = capacity
+            )
+            val reader = PhoneVerificationBenefits(settings, keys, verifierProvider, jdbc)
+            val ranking = com.reals.backend.service.matching.VerifiedPhoneRanking(rankingConfig, saved, reader,
+                io.micrometer.core.instrument.simple.SimpleMeterRegistry())
+            assertEquals(kotlin.math.ln1p(0.5), ranking.weights(anchor, listOf(partner, UUID.randomUUID()))[partner])
+        }
+        service.remove(partner, fresh())
+        jdbcTemplate.update("update phone_verification_key_state set key_version = 2")
+        assertFalse(preferences.get(anchor).verifiedPhonePreferenceAvailable)
+        assertTrue(preferences.get(anchor).preferVerifiedPhone)
+        assertFailsWith<DomainConflictException> { preferences.update(anchor, true) }
+        assertFalse(preferences.update(anchor, false).preferVerifiedPhone)
+    }
 
     private val numberA = "+5491123456781"
     private val numberB = "+5491123456782"

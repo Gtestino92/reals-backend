@@ -523,3 +523,10 @@ The current matching selector expects scores normalized from `0.0` to `1.0`. Env
 ## User blocks
 
 `UserBlock` persists a durable directional action while product exclusion is pair-wide. Block creation preserves the first source, is idempotent and pair-serialized, and has no automatic expiration or unblock operation. Every command contains stale active state across all matches and connections for the pair. Manual blocks create no report, penalty, reliability event, visual decision, or chat exit request.
+
+## Account matchmaking preferences
+
+An account can privately opt into prioritizing verified partners regardless of its own verification.
+Absence means false. Each satisfied participant preference adds a soft weight to an eligible pair in
+ACTIVE probabilistic ranking. Phone verification remains optional for joining and interacting.
+Recovery preserves the setting and finalization purges it.

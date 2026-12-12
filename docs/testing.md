@@ -402,3 +402,9 @@ The Web parser in `src/chat/contracts.ts` constructs its First Chat model from k
 ### Verified phone benefits
 
 Run `PhoneVerificationPostgresIT` with Docker for association replacement/removal, participant badge privacy, batched JDBC reads and concurrent final Match admission. Run `EngagementCapacityPolicyTest` for score and ceiling cases. `HomeQueryCountIntegrationTest`, `RequestStatementBudgetPostgresIT` and `StartupReadsPostgresIT` cover shared-default statement budgets. Hosted DEV acceptance requires the configured Firebase test-number flow.
+
+Verified-phone preference regression coverage runs in `MatchmakingServiceRankingTest`,
+`PhoneVerificationDisabledIntegrationTest` and `PhoneVerificationPostgresIT`. The PostgreSQL
+window test measures statements across 100 candidate IDs before and after opt-in, removal and
+verification. With 100 candidate IDs, PostgreSQL executes one ranking query when everyone opts out
+and two when a preference is enabled. The service test holds Gumbel draws constant and follows claim fallback in each mode.

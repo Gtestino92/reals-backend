@@ -2,6 +2,17 @@ package com.reals.backend.config
 
 import org.springframework.boot.context.properties.ConfigurationProperties
 
+enum class VerifiedPhoneRankingMode { OFF, SHADOW, ACTIVE }
+
+data class VerifiedPhoneRankingProperties(
+    val mode: VerifiedPhoneRankingMode = VerifiedPhoneRankingMode.OFF,
+    val relativeBonus: Double = 0.50
+) {
+    init {
+        require(relativeBonus in 0.0..1.0) { "Verified phone relative bonus must be finite and between zero and one" }
+    }
+}
+
 enum class SocialRankingMode { OFF, SHADOW, ACTIVE }
 
 data class SocialRankingProperties(
@@ -33,10 +44,14 @@ data class MatchmakingRankingProperties(
     val reliabilitySimilarityScale: Double = 10.0,
     val waitingRelaxationPeriodHours: Double = 72.0,
     val maximumSimilarityScaleMultiplier: Double = 3.0,
+    val verifiedPhone: VerifiedPhoneRankingProperties = VerifiedPhoneRankingProperties(),
     val social: SocialRankingProperties = SocialRankingProperties(),
     val affinity: MatchmakingAffinityRankingProperties = MatchmakingAffinityRankingProperties()
 ) {
     init {
+        require(mode != MatchmakingRankingMode.LEGACY_EARLY_ACCEPT || verifiedPhone.mode != VerifiedPhoneRankingMode.ACTIVE) {
+            "Active verified phone ranking requires probabilistic weighting"
+        }
         require(mode != MatchmakingRankingMode.LEGACY_EARLY_ACCEPT || social.mode != SocialRankingMode.ACTIVE) { "Active social ranking requires probabilistic weighting" }
         require(compatibilityTemperature.isFinite() && compatibilityTemperature > 0.0) {
             "matchmaking.ranking.compatibility-temperature must be finite and greater than 0"

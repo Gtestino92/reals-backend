@@ -14,8 +14,10 @@ class PhoneVerificationBenefits(
     private val verifiers: ObjectProvider<PhoneProofVerifier>,
     private val jdbc: NamedParameterJdbcTemplate
 ) {
+    fun enabled() = properties.enabled && verifiers.ifAvailable != null
+
     fun verifiedUsers(ids: Collection<UUID>): Set<UUID> {
-        if (ids.isEmpty() || !properties.enabled || verifiers.ifAvailable == null) return emptySet()
+        if (ids.isEmpty() || !enabled()) return emptySet()
         return jdbc.query(
             "select user_id from phone_verifications where user_id in (:ids) and key_version = :version",
             mapOf("ids" to ids.distinct(), "version" to sharedContacts.keyVersion),

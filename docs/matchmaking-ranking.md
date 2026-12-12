@@ -8,7 +8,7 @@ already run.
 - Hard eligibility remains deterministic: queue state, active users, active
   profiles, penalties, profile filters, distance, user blocks, active-pair
   policy and historical cooldown policy are resolved before ranking.
-- An optional verified-phone benefit adds one active Match slot up to the existing reliability ceiling. It applies during capacity admission. Partner ranking uses the same inputs for verified and unverified participants.
+- An optional verified-phone benefit adds one active Match slot up to the existing reliability ceiling. It applies during capacity admission.
 - Compatibility quality affects selection probability.
 - Reliability similarity affects selection probability using the gap between
   the two users' individual reliability scores.
@@ -102,10 +102,11 @@ reliabilityLogWeight =
     / effectiveSimilarityScale
 ```
 
-The final pair log-weight is:
+The weighted permutation uses the sum of the base and active optional contributions.
 
 ```text
 logWeight = compatibilityLogWeight + reliabilityLogWeight
+          + activeAffinityLogWeight + activeSocialLogWeight + activePhoneLogWeight
 ```
 
 Log space avoids underflow when weights become very small and makes the
@@ -393,3 +394,20 @@ user reliability scores.
 After hard candidate filtering, distance validation and the raw compatibility gate, probabilistic ranking can evaluate the bounded partner window in one PostgreSQL query. Only matching current consent and key versions on both sides qualify. For overlap n, add `ln1p(Bmax * -expm1(-n/k))` to the existing log-weight in ACTIVE. Defaults are Bmax 0.30 (accepted range 0 to 1) and k 4.0 (finite and positive). A count of zero is exactly neutral. The default relative weight gain is bounded by 30%. Reliability, affinity, waiting-time relaxation, random draws and claim fallback retain their own semantics.
 
 OFF issues zero ranking-specific SQL queries. SHADOW evaluates the same window and records the distribution without adjusting the draw. ACTIVE uses the evaluated adjustment. Legacy early accept skips SHADOW and rejects ACTIVE configuration. The Micrometer summary `matchmaking.social.log.weight` records evaluated candidates including zero weights, tagged only by mode. Its count and sum allow aggregate comparison. The timer `matchmaking.social.overlap.duration` measures batch lookup time. Evaluate selection quality, fabricated address books and latency under SHADOW before changing mode. Disclosure uses a separate match-time decision.
+
+## Optional verified-phone preference
+
+After hard eligibility, location and raw compatibility checks, each direction contributes one unit
+when the first participant prefers verified partners and the second holds a current verified association.
+Count both directions and add `count * ln(1 + relativeBonus)` to the compatibility, reliability,
+affinity and shared-contact log weight. Swapping participants preserves the sum. At the default 0.50,
+zero, one and two satisfied directions multiply the weight by 1, 1.5 and 2.25. An unverified owner
+can receive the one-direction benefit when they opt in and the partner is verified.
+
+OFF and legacy ranking skip these lookups. In probabilistic SHADOW and ACTIVE, a window with at
+least two surviving candidates needs one batched preference query and, if anyone opted in, one
+current-key association query. SHADOW measures hypothetical contributions. ACTIVE uses them in
+the ordinary weighted permutation. FIFO anchors, random draws, fallback claims and final admission
+follow the existing process. Updates affect subsequent evaluations. Each Micrometer
+`reals.matchmaking.verified_phone.log_weight` summary counts candidates by mode and satisfied
+directions (0, 1 or 2). The lookup timer measures combined batch latency.

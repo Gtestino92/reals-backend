@@ -1211,3 +1211,15 @@ file. CI still runs dependency review on pull requests and a Trivy image scan.
 5. Expect a Dependabot run right after a merge that changes `.github/dependabot.yml` or a
    manifest with open Dependabot pull requests. Railway's "Wait for CI" waits for it; see
    [DEV deployment gate](dev-deployment.md#deployment-gate).
+
+## Verified-phone matchmaking preference
+
+| Property | Environment variable | Default |
+| --- | --- | --- |
+| `matchmaking.ranking.verified-phone.mode` | `MATCHMAKING_RANKING_VERIFIED_PHONE_MODE` | OFF |
+| `matchmaking.ranking.verified-phone.relative-bonus` | `MATCHMAKING_RANKING_VERIFIED_PHONE_RELATIVE_BONUS` | 0.50 (finite, inclusive 0 through 1) |
+
+SHADOW enables opt-in and measures the prospective bonus. ACTIVE applies the bonus. Both require
+probabilistic ranking for evaluation and the existing DEV phone-verification safeguards. ACTIVE
+with LEGACY_EARLY_ACCEPT fails startup. To roll back, set the mode to OFF and restart all instances.
+Saved values survive rollback and owners can still opt out.

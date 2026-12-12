@@ -57,6 +57,7 @@ class UserServiceProvisioningRetryTest {
             firebaseExternalAccountService = Mockito.mock(FirebaseExternalAccountService::class.java),
             auditEventService = Mockito.mock(AuditEventService::class.java),
             homeStateInvalidationService = Mockito.mock(HomeStateInvalidationService::class.java),
+            matchmakingPreferences = Mockito.mock(com.reals.backend.repository.MatchmakingPreferenceRepository::class.java),
             userNotificationPreferenceRepository = Mockito.mock(UserNotificationPreferenceRepository::class.java),
             accountProvisioningLimiter = AccountProvisioningLimiter(
                 com.reals.backend.config.AccountProvisioningLimitProperties(),

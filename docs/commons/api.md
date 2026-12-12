@@ -1005,3 +1005,15 @@ The backend contract is sufficient for these follow-ups; no field was added. Web
 - Home reconciliation after a terminal state: every terminal second-chat transition, including the scheduler absolute timeout, bumps both participants' Home status version. Web should refetch Home when `/api/me/home/status` reports a newer version rather than relying on local timers. Between `timeoutAt` and the deadline-lane run (at most about 10s plus run time), Home can still show the chat as available while the chat status already disables writes. This is expected asynchronous persistence, not a Web defect.
 
 Optional additive contract (proposal only, not implemented): an `expired: Boolean` on `activeResolutionRequest`, derived from `expiresAt <= serverTime`, would save clients the timestamp comparison. The existing fields already let clients derive it, so it is deferred until a client needs it.
+
+## Owner matchmaking preferences
+
+GET and PUT `/api/me/matchmaking-preferences` require the primary authenticated owner and normal
+App Check. Both return a private, no-store JSON object with booleans `verifiedPhonePreferenceAvailable`
+and `preferVerifiedPhone`. The latter is the saved setting, initially false. Availability requires
+probabilistic SHADOW or ACTIVE, enabled phone verification, a verifier and compatible key state.
+
+PUT accepts exactly `{"preferVerifiedPhone":true}` or the corresponding false value. Both verified
+and unverified owners can opt in. Missing, extra, duplicate, null or non-boolean fields return 400.
+Enabling an unavailable preference returns 409 `VERIFIED_PHONE_PREFERENCE_UNAVAILABLE`. Disabling
+remains available. Repeating a valid update returns the authoritative state.
