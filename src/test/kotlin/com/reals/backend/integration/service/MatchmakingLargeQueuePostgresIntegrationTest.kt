@@ -403,6 +403,9 @@ class MatchmakingLargeQueuePostgresIntegrationTest {
             registry.add("spring.datasource.driver-class-name") { "org.postgresql.Driver" }
             registry.add("spring.jpa.hibernate.ddl-auto") { "validate" }
             registry.add("spring.flyway.enabled") { "true" }
+            // The test profile defers datasource initialization for H2; Flyway must create the
+            // PostgreSQL schema before Hibernate validates it.
+            registry.add("spring.jpa.defer-datasource-initialization") { "false" }
             registry.add("matchmaking.candidate-pair-limit") { "50" }
             registry.add("matchmaking.ranking.mode") { "LEGACY_EARLY_ACCEPT" }
             registry.add("matchmaking.exclude-previous-pairing") { "false" }
