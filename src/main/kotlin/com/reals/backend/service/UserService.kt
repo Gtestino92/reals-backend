@@ -382,6 +382,7 @@ class UserService(
             }
         }
 
+        accountDeletionImmediateCleanupService.deleteFinalizedAccountData(userId)
         user.email = "deleted.$userId@deleted.reals.local"
         user.firebaseUid = null
         user.deletionFinalizesAt = null

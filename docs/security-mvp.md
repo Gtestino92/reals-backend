@@ -481,3 +481,20 @@ Process only synthetic selections until legal and provider sign-off. Contact dig
 Before requesting device or provider permission, explain that participation is voluntary, people choose individual contacts, and overlap can influence compatible-candidate ranking. Only grouped counts reach a matched counterpart. Reals discards original numbers after import and never displays contact identities. Users can replace or remove a selection and withdraw. The signal provides neither identity verification nor a guarantee of safety.
 
 Release review must establish the legal basis for third-party processing independently of participant consent, approve consent and privacy wording, agree retention and backup obligations, and establish confidential non-user access, objection and deletion procedures that resist membership probing. Review Google OAuth verification, scopes, Limited Use and restrictions for the intended dating/social use before selecting People API. Review native platform rules separately. Future Web clients must use capability detection and local selection, handle resync, render an optional dismissible range and avoid durable storage of the selection. [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy)
+
+## Phone verification boundary
+
+Phone verification (`phone-verification.md`) shares the Firebase project with primary
+authentication. Firebase phone-authenticated tokens are rejected as credentials on every
+route (`UNSUPPORTED_AUTH_PROVIDER`); they are validated only as completion evidence by a
+dedicated verifier that requires a phone-only, enabled, non-primary auxiliary account,
+fresh `auth_time` not predating the attempt and an unused sign-in event. Any token whose
+claims list a linked phone identity is rejected on every route, including existing primary
+accounts (claims-only, no extra network call). Claims cannot establish historical provider
+membership: an identity that unlinks its phone through Firebase's public APIs is no longer
+recognizable, which is a production activation blocker. Disabling the backend feature does
+not disable the project-wide Firebase Phone provider. The proof is not cryptographically
+bound to the Reals attempt; replay protection, attempt-relative time checks, short windows,
+owned attempts and number matching reduce the residual risk. Backend limits do
+not limit SMS sending, which depends on Firebase quota, region policy and app
+verification; their real-SMS enforcement is unverified. Production remains disabled.

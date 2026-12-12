@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM maven:3.9.11-eclipse-temurin-21 AS build
+FROM maven:3.10.0-eclipse-temurin-27 AS build
 
 WORKDIR /workspace
 
@@ -16,7 +16,7 @@ COPY legal-documents legal-documents
 
 RUN mvn -B -DskipTests package
 
-FROM eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:25-jre-jammy
 
 ARG IMAGE_REPOSITORY="ghcr.io/gtestino92/reals-backend"
 ARG IMAGE_TAG="local"
