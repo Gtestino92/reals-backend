@@ -203,6 +203,8 @@ shared-contacts:
 # shared-contact identifier). Production refuses to start with it enabled.
 phone-verification:
   enabled: ${PHONE_VERIFICATION_ENABLED:false}
+  public-badge-enabled: ${PHONE_VERIFICATION_PUBLIC_BADGE_ENABLED:false}
+  active-match-bonus-max: ${PHONE_VERIFICATION_ACTIVE_MATCH_BONUS_MAX:0}
   supported-regions: ${PHONE_VERIFICATION_SUPPORTED_REGIONS:AR}
   attempt-ttl: ${PHONE_VERIFICATION_ATTEMPT_TTL:PT10M}
   proof-max-age: ${PHONE_VERIFICATION_PROOF_MAX_AGE:PT5M}

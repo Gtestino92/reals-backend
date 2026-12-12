@@ -1,5 +1,6 @@
 package com.reals.backend.controller
 
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.config.security.currentuser.CurrentUserAuth
 import com.reals.backend.config.security.currentuser.CurrentUserAuthContext
 import com.reals.backend.config.security.currentuser.CurrentUserId
@@ -42,6 +43,7 @@ import java.util.UUID
 @RequestMapping("/api/me/profile")
 @Validated
 class ProfileController(
+    private val phoneBenefits: PhoneVerificationBenefits,
     private val profileService: ProfileService,
     private val profilePhotoService: ProfilePhotoService,
     private val legalComplianceService: LegalComplianceService,
@@ -78,7 +80,7 @@ class ProfileController(
         val photos = profilePhotoService.getPhotos(profile.id)
 
         return ResponseEntity.status(HttpStatus.CREATED).body(
-            ProfileResponse.from(profile, photos.size)
+            ProfileResponse.from(profile, phoneBenefits.badge(profile.userId), photos.size)
         )
     }
 
@@ -93,6 +95,7 @@ class ProfileController(
         return ResponseEntity.ok(
             ProfileResponse.from(
                 profile = profile,
+                phoneVerified = phoneBenefits.badge(profile.userId),
                 photoCount = photos.size
             )
         )
@@ -121,6 +124,7 @@ class ProfileController(
         return ResponseEntity.ok(
             ProfileResponse.from(
                 profile = updated,
+                phoneVerified = phoneBenefits.badge(updated.userId),
                 photoCount = photos.size
             )
         )
@@ -150,6 +154,7 @@ class ProfileController(
         return ResponseEntity.ok(
             ProfileResponse.from(
                 profile = activated,
+                phoneVerified = phoneBenefits.badge(activated.userId),
                 photoCount = photos.size
             )
         )
@@ -179,6 +184,7 @@ class ProfileController(
         return ResponseEntity.ok(
             ProfileResponse.from(
                 profile = updated,
+                phoneVerified = phoneBenefits.badge(updated.userId),
                 photoCount = photos.size
             )
         )
@@ -201,6 +207,7 @@ class ProfileController(
         return ResponseEntity.ok(
             ProfileResponse.from(
                 profile = verified,
+                phoneVerified = phoneBenefits.badge(verified.userId),
                 photoCount = photos.size
             )
         )
@@ -319,6 +326,7 @@ class ProfileController(
         return ResponseEntity.ok(
             ProfileResponse.from(
                 profile = updated,
+                phoneVerified = phoneBenefits.badge(updated.userId),
                 photoCount = photos.size
             )
         )

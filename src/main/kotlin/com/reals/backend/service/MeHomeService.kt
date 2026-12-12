@@ -1,5 +1,6 @@
 package com.reals.backend.service
 
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.controller.dto.HomeActiveInteractionsSummaryResponse
 import com.reals.backend.controller.dto.HomeChatResponse
 import com.reals.backend.controller.dto.HomeMatchmakingBlockedReasonResponse
@@ -25,7 +26,6 @@ import com.reals.backend.domain.Connection
 import com.reals.backend.domain.ConnectionState
 import com.reals.backend.domain.Match
 import com.reals.backend.domain.MatchState
-import com.reals.backend.domain.Profile
 import com.reals.backend.domain.ScheduleNegotiation
 import com.reals.backend.domain.SecondChatAttendanceStatus
 import com.reals.backend.domain.VisualReview
@@ -49,6 +49,7 @@ import java.util.UUID
 
 @Service
 class MeHomeService(
+    private val phoneBenefits: PhoneVerificationBenefits,
     private val profileRepository: ProfileRepository,
     private val queueRepository: MatchmakingQueueRepository,
     private val matchRepository: MatchRepository,
@@ -125,6 +126,8 @@ class MeHomeService(
                     .associateBy { it.userId }
             }
 
+        val badges = phoneBenefits.badges(partnerProfilesByUserId.keys)
+        val partners = partnerProfilesByUserId.mapValues { (id, profile) -> PartnerSummaryResponse.from(profile, id in badges) }
         val pendingActions = snapshot.activeMatches.mapNotNull { match ->
             toPendingAction(
                 match = match,
@@ -132,7 +135,7 @@ class MeHomeService(
                 firstChat = snapshot.firstChatsByMatchId[match.id],
                 decision = snapshot.chatDecisionsByMatchId[match.id],
                 visualReview = snapshot.visualReviewByMatchId[match.id],
-                partner = partnerProfilesByUserId[
+                partner = partners[
                     partnerUserId(match.userAId, match.userBId, userId)
                 ],
                 now = snapshot.now
@@ -148,7 +151,7 @@ class MeHomeService(
                 ]?.confirmedDateTime,
                 currentNegotiation = snapshot.currentNegotiationsByConnectionId[connection.id],
                 myAttendanceStatus = snapshot.myAttendanceStatusByConnectionId[connection.id],
-                partner = partnerProfilesByUserId[
+                partner = partners[
                     partnerUserId(connection.userAId, connection.userBId, userId)
                 ],
                 now = snapshot.now,
@@ -690,10 +693,9 @@ class MeHomeService(
         firstChat: Chat?,
         decision: ChatDecision?,
         visualReview: VisualReview?,
-        partner: Profile?,
+        partner: PartnerSummaryResponse?,
         now: OffsetDateTime
     ): HomePendingActionResponse? {
-        val partnerSummary = partner?.let { PartnerSummaryResponse.from(it) }
 
         firstChatForCurrentUserIfActionable(
             match = match,
@@ -708,7 +710,7 @@ class MeHomeService(
                 chatId = actionableFirstChat.id,
                 visualStartedAt = null,
                 visualExpiresAt = null,
-                partner = partnerSummary
+                partner = partner
             )
         }
 
@@ -726,7 +728,7 @@ class MeHomeService(
                 chatId = null,
                 visualStartedAt = visualReview?.availableAt?.toInstant(),
                 visualExpiresAt = visualReview?.expiresAt?.toInstant(),
-                partner = partnerSummary
+                partner = partner
             )
         }
 
@@ -783,7 +785,7 @@ class MeHomeService(
         secondChatAvailableAt: OffsetDateTime?,
         currentNegotiation: ScheduleNegotiation?,
         myAttendanceStatus: SecondChatAttendanceStatus?,
-        partner: Profile?,
+        partner: PartnerSummaryResponse?,
         now: OffsetDateTime,
         requiresAction: Boolean
     ): HomeNextStepResponse? {
@@ -818,7 +820,7 @@ class MeHomeService(
             type = type,
             connectionId = connection.id,
             matchId = connection.matchId,
-            partner = partner?.let { PartnerSummaryResponse.from(it) },
+            partner = partner,
             createdAt = schedulingCreatedAt(type, currentNegotiation),
             schedulingExpiresAt = schedulingExpiresAt(type, connection),
             secondChat = secondChatResponse(
@@ -970,7 +972,7 @@ class MeHomeService(
         chat: Chat?,
         availableAt: OffsetDateTime?,
         myAttendanceStatus: SecondChatAttendanceStatus?,
-        partner: Profile?
+        partner: PartnerSummaryResponse?
     ): HomeChatResponse? {
         val resolvedAvailableAt = availableAt ?: chat?.availableAt ?: return null
         val expiresAt = chat?.timeoutAt ?: resolvedAvailableAt.plusMinutes(secondChatDurationMinutes)

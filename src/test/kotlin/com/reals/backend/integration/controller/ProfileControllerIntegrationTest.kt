@@ -73,6 +73,7 @@ class ProfileControllerIntegrationTest : ControllerIT() {
             .andExpect(jsonPath("$.countryCode", equalTo("AR")))
             .andExpect(jsonPath("$.country").doesNotExist())
             .andExpect(jsonPath("$.lookingForGenders", containsInAnyOrder("MALE")))
+            .andExpect(jsonPath("$.phoneVerified", equalTo(false)))
             .andExpect(jsonPath("$.authenticityVerified", equalTo(false)))
             .andExpect(jsonPath("$.authenticityVerificationStatus", equalTo("NOT_STARTED")))
             .andExpect(jsonPath("$.status", equalTo("DRAFT")))

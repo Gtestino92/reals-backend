@@ -51,6 +51,8 @@ data class PhoneVerificationStatus(
     val supportedCountries: List<String>,
     val recentAuthenticationRequired: Boolean,
     val recentAuthenticationMaxAgeSeconds: Long,
+    val publicBadgeEnabled: Boolean,
+    val activeMatchBonusMax: Int,
     val attemptTtlSeconds: Long
 )
 

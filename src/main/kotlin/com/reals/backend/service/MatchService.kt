@@ -26,6 +26,7 @@ class MatchService(
     private val lockRepository: ActiveEngagementLockRepository,
     private val queueRepository: MatchmakingQueueRepository,
     private val userService: UserService,
+    private val accountBanPolicy: AccountBanPolicyService,
     private val userBlockService: UserBlockService,
     private val matchmakingPairEligibilityService: MatchmakingPairEligibilityService,
     private val visualAdvancementCapService: VisualAdvancementCapService,
@@ -70,6 +71,9 @@ class MatchService(
             userBId = userBId,
             now = now
         )
+        if (accountBanPolicy.resolveEffectiveBan(userAId, now) != null || accountBanPolicy.resolveEffectiveBan(userBId, now) != null) {
+            throw DomainConflictException(DomainErrorCode.ACTIVE_PENALTY, "User has an effective account ban")
+        }
         requireVisualAdvancementCapacity(userId = userAId, now = now)
         requireVisualAdvancementCapacity(userId = userBId, now = now)
         engagementCapacityAdmissionService.requireUsersCanReceiveNewMatch(

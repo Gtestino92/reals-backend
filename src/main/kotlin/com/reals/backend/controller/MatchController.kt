@@ -1,5 +1,6 @@
 package com.reals.backend.controller
 
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.service.contacts.MatchContactService
 import com.reals.backend.config.security.currentuser.CurrentUserId
 import com.reals.backend.controller.dto.*
@@ -20,6 +21,7 @@ import java.util.*
 @RestController
 @RequestMapping("/api/matches")
 class MatchController(
+    private val phoneBenefits: PhoneVerificationBenefits,
     private val matchContacts: MatchContactService,
     private val matchService: MatchService,
     private val chatService: ChatService,
@@ -28,6 +30,7 @@ class MatchController(
     private val connectionService: ConnectionService,
     private val profileService: ProfileService,
     private val profilePhotoService: ProfilePhotoService,
+    private val userBlockService: UserBlockService,
     private val userBlockCommandService: UserBlockCommandService,
     private val legalComplianceService: LegalComplianceService,
     private val chatAudioPolicyService: ChatAudioPolicyService,
@@ -110,6 +113,7 @@ class MatchController(
             FirstChatResponse.from(
                 chat = chat,
                 partner = partnerProfile,
+                phoneVerified = phoneBenefits.badge(partnerId) && !userBlockService.isBlockedPair(userId, partnerId),
                 myDecision = decisions.myDecision,
                 partnerDecision = decisions.partnerDecision,
                 inactivityExpiresAt = inactivityExpiry,
@@ -176,6 +180,7 @@ class MatchController(
         return ResponseEntity.ok(
             VisualProfileResponse.from(
                 profile = partnerProfile,
+                phoneVerified = phoneBenefits.badge(partnerProfile.userId),
                 photos = photos,
                 myPersonalMessageSubmitted =
                     visualReviewService.hasPersonalMessageSubmitted(

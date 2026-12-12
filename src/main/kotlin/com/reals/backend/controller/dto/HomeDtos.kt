@@ -3,7 +3,6 @@ package com.reals.backend.controller.dto
 import com.reals.backend.domain.Chat
 import com.reals.backend.domain.ChatStatus
 import com.reals.backend.domain.ChatType
-import com.reals.backend.domain.Profile
 import com.reals.backend.domain.ProfileStatus
 import com.reals.backend.domain.SecondChatAttendanceStatus
 import java.time.Instant
@@ -143,7 +142,7 @@ data class HomeChatResponse(
             readOnlyUntil: OffsetDateTime?,
             durationMinutes: Long,
             myAttendanceStatus: SecondChatAttendanceStatus,
-            partner: Profile?
+            partner: PartnerSummaryResponse?
         ) = HomeChatResponse(
             chatId = chat?.id,
             chatType = chat?.chatType,
@@ -154,7 +153,7 @@ data class HomeChatResponse(
             readOnlyUntil = readOnlyUntil,
             durationMinutes = durationMinutes,
             myAttendanceStatus = myAttendanceStatus,
-            partner = partner?.let { PartnerSummaryResponse.from(it) }
+            partner = partner
         )
     }
 }

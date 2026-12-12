@@ -1,5 +1,6 @@
 package com.reals.backend.service
 
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.config.environment.EnvironmentExposurePolicy
 import com.reals.backend.domain.Gender
 import com.reals.backend.domain.Intention
@@ -67,6 +68,7 @@ class ProfileServiceTest {
         auditEventService: AuditEventService
     ): ProfileService =
         ProfileService(
+            phoneBenefits = Mockito.mock(PhoneVerificationBenefits::class.java),
             profileRepository = profileRepository,
             profilePhotoService = Mockito.mock(ProfilePhotoService::class.java),
             profileAuthenticityVerificationService = ProfileAuthenticityVerificationService(

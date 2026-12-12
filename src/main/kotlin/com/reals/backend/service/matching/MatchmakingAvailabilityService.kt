@@ -65,15 +65,17 @@ class MatchmakingAvailabilityService(
         )
 
     @Transactional(readOnly = true)
-    fun availabilityForQueueReconciliation(
-        userId: UUID,
-        now: OffsetDateTime
-    ): MatchmakingAvailability =
-        availabilityForUserNotInQueue(
-            userId = userId,
-            now = now,
-            capacityEvaluationPhase = EngagementCapacityEvaluationPhase.QUEUE_RECONCILIATION
-        )
+    fun availabilityForQueueReconciliation(userIds: Collection<UUID>, now: OffsetDateTime): Map<UUID, MatchmakingAvailability> {
+        val result = mutableMapOf<UUID, MatchmakingAvailability>()
+        val eligible = userIds.distinct().filter { userId ->
+            val blocker = eligibilityBlock(userId, profileRepository.findByUserId(userId)?.status, now)
+            if (blocker != null) result[userId] = blocker
+            blocker == null
+        }
+        engagementCapacityAdmissionService.evaluateUsers(eligible, now, EngagementCapacityEvaluationPhase.QUEUE_RECONCILIATION)
+            .forEach { (userId, decision) -> result[userId] = availabilityWithCapacity(userId, now, decision.outcome) }
+        return result
+    }
 
     private fun availabilityForUserNotInQueue(
         userId: UUID,
@@ -93,6 +95,17 @@ class MatchmakingAvailabilityService(
         now: OffsetDateTime,
         capacityEvaluationPhase: EngagementCapacityEvaluationPhase
     ): MatchmakingAvailability {
+        eligibilityBlock(userId, profileStatus, now)?.let { return it }
+        val capacityDecision = engagementCapacityAdmissionService.evaluateUser(
+            userId = userId,
+            now = now,
+            phase = capacityEvaluationPhase
+        )
+
+        return availabilityWithCapacity(userId, now, capacityDecision.outcome)
+    }
+
+    private fun eligibilityBlock(userId: UUID, profileStatus: ProfileStatus?, now: OffsetDateTime): MatchmakingAvailability? {
         if (profileStatus == null) {
             return blocked(
                 code = DomainErrorCode.PROFILE_REQUIRED,
@@ -114,13 +127,11 @@ class MatchmakingAvailabilityService(
             )
         }
 
-        val capacityDecision = engagementCapacityAdmissionService.evaluateUser(
-            userId = userId,
-            now = now,
-            phase = capacityEvaluationPhase
-        )
+        return null
+    }
 
-        when (capacityDecision.outcome) {
+    private fun availabilityWithCapacity(userId: UUID, now: OffsetDateTime, outcome: EngagementCapacityOutcome): MatchmakingAvailability {
+        when (outcome) {
             EngagementCapacityOutcome.BLOCKED_MATCH_CAP ->
                 return blocked(
                     code = DomainErrorCode.ACTIVE_MATCH_LIMIT_REACHED,

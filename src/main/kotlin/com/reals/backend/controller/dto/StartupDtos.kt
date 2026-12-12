@@ -11,7 +11,7 @@ data class BootstrapResponse(
     val currentDocuments: CurrentLegalDocumentsResponse?
 )
 
-data class BootstrapProfile(val id: UUID, val userId: UUID, val status: ProfileStatus, val countryCode: String)
+data class BootstrapProfile @JvmOverloads constructor(val id: UUID, val userId: UUID, val status: ProfileStatus, val countryCode: String, val phoneVerified: Boolean = false)
 
 data class HomeProfile(val id: UUID, val userId: UUID, val status: ProfileStatus, val displayName: String)
 

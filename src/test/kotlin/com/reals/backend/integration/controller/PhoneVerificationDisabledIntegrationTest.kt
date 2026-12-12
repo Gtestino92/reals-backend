@@ -29,6 +29,8 @@ class PhoneVerificationDisabledIntegrationTest : ControllerIT() {
             .andExpect(status().isOk)
             .andExpect(hasNoStore())
             .andExpect(jsonPath("$.available").value(false))
+            .andExpect(jsonPath("$.publicBadgeEnabled").value(false))
+            .andExpect(jsonPath("$.activeMatchBonusMax").value(0))
             .andExpect(jsonPath("$.verified").value(false))
         mockMvc.perform(
             post("$BASE/attempts").with(authenticatedAs(owner)).contentType(MediaType.APPLICATION_JSON)
@@ -43,15 +45,21 @@ class PhoneVerificationDisabledIntegrationTest : ControllerIT() {
 
     @Test
     fun `existing associations stay visible and removable only with recent authentication while disabled`() {
-        val owner = userService.createUser("phone-disabled-owner@example.invalid").id
+        val pair = createMatchWithFirstChat()
+        val owner = pair.userBId
         userRepository.flush()
         jdbc.update("insert into phone_verification_key_state(id, key_version) values (1, 1)")
         phoneVerifications.insertAssociation(owner, ByteArray(32), 1, "FIREBASE", "AR", "81", OffsetDateTime.now())
 
         mockMvc.perform(get(BASE).with(authenticatedAs(owner)))
             .andExpect(jsonPath("$.available").value(false))
+            .andExpect(jsonPath("$.publicBadgeEnabled").value(false))
+            .andExpect(jsonPath("$.activeMatchBonusMax").value(0))
             .andExpect(jsonPath("$.verified").value(true))
             .andExpect(jsonPath("$.lastDigits").value("81"))
+        mockMvc.perform(get("/api/matches/${pair.matchId}/chat").with(authenticatedAs(pair.userAId)))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.partner.phoneVerified").value(false))
         // The test principal carries no primary auth_time, so it is never recent.
         mockMvc.perform(delete(BASE).with(authenticatedAs(owner)))
             .andExpect(status().isForbidden)

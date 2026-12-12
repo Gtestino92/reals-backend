@@ -25,7 +25,9 @@ Configuration: `configuration.md#phone-verification`.
 - Reversible account deletion keeps the number reserved; restoration keeps it;
   finalized deletion releases it.
 - Initial supported country: Argentina (`AR`), configurable.
-- The number and status are visible only to the owner. No other endpoint exposes them.
+- The owner controls the association. Authorized partner summaries and visual profiles can expose a single possession badge, `phoneVerified`. The verification evidence stays private.
+- DEV can independently enable the public badge and one additional active Match slot. Both derive from the current association under the configured HMAC key version. Successful replacement preserves both benefits. Removal affects subsequent reads and admissions immediately after commit.
+- Final admission reads both participants in one batch after locking their account rows. Association writes take the owner's account lock first. A cap reduction preserves existing engagements and blocks new admission while the active count is at or above the new cap.
 
 Residual limitation — **recycled numbers**: carriers reassign numbers. If a previous
 owner keeps a verified association, the new holder of the number gets
@@ -337,7 +339,8 @@ exists only in `local-firebase`, `dev` and `prod`; elsewhere status reports
    Never place test numbers or codes in source code, configuration files or tickets.
 2. Railway DEV variables: `PHONE_VERIFICATION_ENABLED=true`, `SHARED_CONTACTS_ENABLED=true`,
    `SHARED_CONTACTS_SECRET=<protected 32+ random bytes, Base64>`; keep import/disclosure
-   flags as they are. Confirm `FIREBASE_AUTH_EMULATOR_HOST` is unset.
+   flags as they are. Set `PHONE_VERIFICATION_PUBLIC_BADGE_ENABLED=true` for the badge and
+   `PHONE_VERIFICATION_ACTIVE_MATCH_BONUS_MAX=1` for capacity. Confirm `FIREBASE_AUTH_EMULATOR_HOST` is unset.
 3. Redeploy and check the startup log has no guardrail failure; `GET /api/me/phone-verification`
    returns `available: true`.
 4. Functional QA with test numbers (section 10).

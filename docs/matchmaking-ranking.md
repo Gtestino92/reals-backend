@@ -8,6 +8,7 @@ already run.
 - Hard eligibility remains deterministic: queue state, active users, active
   profiles, penalties, profile filters, distance, user blocks, active-pair
   policy and historical cooldown policy are resolved before ranking.
+- An optional verified-phone benefit adds one active Match slot up to the existing reliability ceiling. It applies during capacity admission. Partner ranking uses the same inputs for verified and unverified participants.
 - Compatibility quality affects selection probability.
 - Reliability similarity affects selection probability using the gap between
   the two users' individual reliability scores.

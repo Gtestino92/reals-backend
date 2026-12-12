@@ -131,19 +131,16 @@ class MatchmakingService(
         userBId: UUID
     ) {
         val now = OffsetDateTime.now()
-        listOf(userAId, userBId)
-            .filter { userId ->
-                matchmakingAvailabilityService.availabilityForQueueReconciliation(
-                    userId = userId,
-                    now = now
-                ).blockedReason?.code in setOf(
+        matchmakingAvailabilityService.availabilityForQueueReconciliation(listOf(userAId, userBId), now)
+            .filterValues { availability ->
+                availability.blockedReason?.code in setOf(
                     DomainErrorCode.ACTIVE_PENALTY.name,
                     DomainErrorCode.ACTIVE_MATCH_LIMIT_REACHED.name,
                     DomainErrorCode.ACTIVE_CONNECTION_LIMIT_REACHED.name,
                     DomainErrorCode.VISUAL_ADVANCEMENT_LIMIT_REACHED.name
                 )
             }
-            .forEach { userId ->
+            .keys.forEach { userId ->
                 removeQueuedUser(
                     userId = userId,
                     reason = "matchmaking_admission_capacity_final_recheck"

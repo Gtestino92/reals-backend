@@ -13,6 +13,8 @@ import java.util.Locale
 @ConfigurationProperties("phone-verification")
 class PhoneVerificationProperties(
     val enabled: Boolean = false,
+    val publicBadgeEnabled: Boolean = false,
+    val activeMatchBonusMax: Int = 0,
     supportedRegions: List<String> = listOf("AR"),
     /** Lifetime of a server-side verification attempt, measured from its creation. */
     val attemptTtl: Duration = Duration.ofMinutes(10),
@@ -34,6 +36,7 @@ class PhoneVerificationProperties(
     val supportedRegions: Set<String> = supportedRegions.map { it.trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
 
     init {
+        require(activeMatchBonusMax in 0..1) { "phone-verification.active-match-bonus-max must be zero or one" }
         require(this.supportedRegions.isNotEmpty() && this.supportedRegions.all { it.length == 2 }) {
             "phone-verification.supported-regions must contain ISO 3166-1 alpha-2 codes"
         }
