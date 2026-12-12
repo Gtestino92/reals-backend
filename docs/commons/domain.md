@@ -479,6 +479,15 @@ Chats can end through approval/normal completion, timeout, inactivity abandonmen
 - After recovery expires, finalization locks and revalidates the user, then deletes or confirms absence of the Firebase Auth identity before replacing the local email and releasing the local Firebase UID.
 - Finalization coordinates external identity deletion and local identifier release; it remains distinct from a broader product-data purge.
 - Post-recovery retention, purge and anonymization policy is tracked in `docs/data-retention.md`.
+- A verified phone association (`phone_verifications`) stays reserved during the recovery window and survives reactivation; deletion closes open phone verification attempts; finalization deletes the association and attempts, releasing the number.
+
+## Phone Verification
+
+- Optional owner-only phone possession verification (`../phone-verification.md`); not an authentication method and not a matchmaking requirement.
+- `phone_verifications`: at most one per user and one user per keyed number digest (shared-contact HMAC identifier); stores provider `FIREBASE`, country, last two digits and `verified_at`; no plaintext number. Never expires automatically.
+- `phone_verification_attempts`: short-lived, owned by the user; outcomes `COMPLETED`, `SUPERSEDED`, `REMOVED`, `ACCOUNT_DELETED`; at most one open per user; usable while `now < expires_at`.
+- `phone_verification_proof_events`: consumed provider sign-in events (replay guard), retained only while still acceptable.
+- `phone_verification_key_state`: single HMAC key version shared by every association; a mismatch with configuration fails closed.
 
 ## Match Filtering And Compatibility
 

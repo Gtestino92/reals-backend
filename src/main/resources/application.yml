@@ -198,6 +198,21 @@ shared-contacts:
   max-body-bytes: ${SHARED_CONTACTS_MAX_BODY_BYTES:300000}
   daily-replacements: ${SHARED_CONTACTS_DAILY_REPLACEMENTS:5}
 
+# Independent phone possession verification (docs/phone-verification.md). Disabled by default.
+# Requires shared-contacts.enabled=true with SHARED_CONTACTS_SECRET (verified numbers reuse the
+# shared-contact identifier). Production refuses to start with it enabled.
+phone-verification:
+  enabled: ${PHONE_VERIFICATION_ENABLED:false}
+  supported-regions: ${PHONE_VERIFICATION_SUPPORTED_REGIONS:AR}
+  attempt-ttl: ${PHONE_VERIFICATION_ATTEMPT_TTL:PT10M}
+  proof-max-age: ${PHONE_VERIFICATION_PROOF_MAX_AGE:PT5M}
+  proof-clock-skew: ${PHONE_VERIFICATION_PROOF_CLOCK_SKEW:PT60S}
+  recent-authentication-max-age: ${PHONE_VERIFICATION_RECENT_AUTHENTICATION_MAX_AGE:PT5M}
+  daily-attempts: ${PHONE_VERIFICATION_DAILY_ATTEMPTS:10}
+  max-proof-length: ${PHONE_VERIFICATION_MAX_PROOF_LENGTH:4096}
+  max-body-bytes: ${PHONE_VERIFICATION_MAX_BODY_BYTES:8192}
+  cleanup-batch-size: ${PHONE_VERIFICATION_CLEANUP_BATCH_SIZE:100}
+
 chat:
   audio:
     enabled: false
@@ -444,6 +459,9 @@ security:
     safety-report-capacity: ${RATE_LIMIT_SAFETY_REPORT_CAPACITY:5}
     safety-report-refill-tokens: ${RATE_LIMIT_SAFETY_REPORT_REFILL_TOKENS:5}
     safety-report-refill-period-seconds: ${RATE_LIMIT_SAFETY_REPORT_REFILL_PERIOD_SECONDS:86400}
+    phone-verification-capacity: ${RATE_LIMIT_PHONE_VERIFICATION_CAPACITY:10}
+    phone-verification-refill-tokens: ${RATE_LIMIT_PHONE_VERIFICATION_REFILL_TOKENS:10}
+    phone-verification-refill-period-seconds: ${RATE_LIMIT_PHONE_VERIFICATION_REFILL_PERIOD_SECONDS:600}
 
 firebase:
   auth-rest:

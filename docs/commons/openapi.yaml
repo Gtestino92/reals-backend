@@ -138,6 +138,86 @@ paths:
         '428': { description: CONTACT_REVISION_REQUIRED. Supply X-Contact-Revision. }
         '413': { description: Request or resulting union exceeds configured limits }
         '429': { description: Attempt frequency or shared rolling import quota exceeded }
+  /api/me/phone-verification:
+    get:
+      tags: [Me]
+      summary: Read own phone verification status
+      description: Owner-only and side-effect free. Response is Cache-Control no-store. See api.md#phone-number-verification.
+      responses:
+        '200':
+          description: Current status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PhoneVerificationStatus' }
+    delete:
+      tags: [Me]
+      summary: Remove own verified phone number
+      description: Idempotent; closes open attempts. Requires recent primary authentication (auth_time) when an association exists. Allowed while the feature is disabled.
+      responses:
+        '204': { description: Association removed or absent }
+        '403': { description: PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/me/phone-verification/attempts:
+    post:
+      tags: [Me]
+      summary: Start a phone verification attempt
+      description: Supersedes any open attempt. Replacement of an existing association requires recent primary authentication. Never reveals whether a number is registered.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phoneNumber]
+              properties:
+                phoneNumber: { type: string, maxLength: 32, example: '+54 9 11 2345-6781', description: International form with leading + }
+      responses:
+        '201':
+          description: Attempt created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PhoneVerificationAttempt' }
+        '400': { description: PHONE_VERIFICATION_INVALID_REQUEST or PHONE_NUMBER_INVALID, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: PHONE_VERIFICATION_DISABLED or ACTIVE_PENALTY or USER_NOT_ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: PHONE_VERIFICATION_BODY_TOO_LARGE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: PHONE_NUMBER_UNSUPPORTED_COUNTRY, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { description: PHONE_VERIFICATION_RATE_LIMITED (Retry-After seconds) or RATE_LIMIT_EXCEEDED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: PHONE_VERIFICATION_UNAVAILABLE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/me/phone-verification/attempts/{attemptId}/completion:
+    post:
+      tags: [Me]
+      summary: Complete an attempt with a Firebase phone ID token
+      description: The number is derived from the verified token and must match the attempt. The token must be phone-only, fresh (auth_time) and not previously consumed. It is evidence only and never a credential.
+      parameters:
+        - in: path
+          name: attemptId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [idToken]
+              properties:
+                idToken: { type: string, maxLength: 4096, description: Firebase ID token from the secondary in-memory phone sign-in }
+      responses:
+        '200':
+          description: Association created or replaced
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PhoneVerificationStatus' }
+        '400': { description: PHONE_VERIFICATION_INVALID_REQUEST, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: PHONE_VERIFICATION_ATTEMPT_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: PHONE_VERIFICATION_DISABLED, PHONE_VERIFICATION_ATTEMPT_EXPIRED, PHONE_VERIFICATION_ATTEMPT_STALE, PHONE_PROOF_ALREADY_USED, PHONE_NUMBER_ALREADY_ASSOCIATED, ACTIVE_PENALTY or USER_NOT_ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: PHONE_VERIFICATION_BODY_TOO_LARGE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: PHONE_PROOF_INVALID, PHONE_PROOF_STALE, PHONE_PROOF_IDENTITY_REJECTED, PHONE_NUMBER_MISMATCH or PHONE_NUMBER_UNSUPPORTED_COUNTRY, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { description: RATE_LIMIT_EXCEEDED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: PHONE_VERIFICATION_UNAVAILABLE or PHONE_VERIFICATION_PROVIDER_UNAVAILABLE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /api/admin-auth/status:
     get:
       tags: [Auth]
@@ -3716,6 +3796,29 @@ components:
       properties:
         numbers: { type: array, items: { type: string }, description: Selected international or explicitly region-qualified national numbers }
         defaultRegion: { type: string, nullable: true, minLength: 2, maxLength: 2, description: ISO 3166-1 alpha-2 dialing region for national input }
+    PhoneVerificationStatus:
+      type: object
+      required: [available, verified, supportedCountries, recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds, attemptTtlSeconds]
+      properties:
+        available: { type: boolean, description: False when disabled, unconfigured or failing closed during a key-version transition }
+        verified: { type: boolean }
+        provider: { type: string, enum: [FIREBASE], nullable: true }
+        verifiedAt: { type: string, format: date-time, nullable: true }
+        countryCode: { type: string, example: AR, nullable: true }
+        lastDigits: { type: string, minLength: 2, maxLength: 2, nullable: true }
+        supportedCountries: { type: array, items: { type: string } }
+        recentAuthenticationRequired: { type: boolean, description: True when replacing or removing requires a recent primary sign-in }
+        recentAuthenticationMaxAgeSeconds: { type: integer, format: int64 }
+        attemptTtlSeconds: { type: integer, format: int64 }
+    PhoneVerificationAttempt:
+      type: object
+      required: [attemptId, phoneNumber, countryCode, expiresAt, serverTime]
+      properties:
+        attemptId: { type: string, format: uuid }
+        phoneNumber: { type: string, description: Normalized E.164 number to pass to Firebase signInWithPhoneNumber }
+        countryCode: { type: string, example: AR }
+        expiresAt: { type: string, format: date-time, description: Usable while now < expiresAt }
+        serverTime: { type: string, format: date-time }
     ContactStatus:
       type: object
       required: [mutationRevision, requiredConsentVersion, state, importAvailable, totalDistinctCount]

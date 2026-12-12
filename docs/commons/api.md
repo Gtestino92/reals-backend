@@ -895,6 +895,97 @@ Signing uses persisted object coordinates without a storage HEAD. The provider c
 
 Web adoption is separate. Replace both sessions' playback-triggered full refreshes with single-message renewal. Deduplicate per audio, apply a short cooldown, avoid bursts, skip known-offline requests and respect Retry-After with bounded backoff. Allow one automatic recovery per playback attempt. Keep preventive refresh and the manual renewal button absent. Update only the requested URL and relevant security state. Preserve polling, other playback, drafts, replies and sending. Discard retired session/account/chat/message responses. Apply authoritative restrictions and existing media cleanup immediately, and prevent older ALLOWED responses from undoing newer restrictions. Distinguish connectivity failures from access denial.
 
+## Phone number verification
+
+Optional, owner-only phone possession verification (not authentication, identity
+verification or KYC). Disabled by default and DEV-only; architecture, security boundary,
+key rotation and the Web handoff are in `../phone-verification.md`.
+
+Every request uses the ordinary primary credentials (`Authorization: Bearer <primary
+Firebase ID token>` from password or Google sign-in, plus `X-Firebase-AppCheck`). A
+Firebase phone-authenticated token is never accepted in `Authorization` (`401
+UNSUPPORTED_AUTH_PROVIDER`); it is submitted only as `idToken` in the completion body.
+Any Firebase token whose verified `firebase.identities` lists a linked `phone` credential is
+rejected on every route with `401 AUTH_METHOD_NOT_ALLOWED`, including password or Google
+tokens of existing accounts; identities without a linked phone are unaffected.
+All responses, including errors, carry `Cache-Control: no-store`. Request bodies are JSON
+objects with exactly the listed property, at most 8192 bytes.
+
+| Method/path | Request | Success |
+| --- | --- | --- |
+| `GET /api/me/phone-verification` | none | `200` `PhoneVerificationStatus` |
+| `POST /api/me/phone-verification/attempts` | `{"phoneNumber": string}` international form (`+` required; spaces, `-`, `.`, `()` allowed) | `201` `PhoneVerificationAttempt` |
+| `POST /api/me/phone-verification/attempts/{attemptId}/completion` | `{"idToken": string}` secondary-session Firebase phone ID token | `200` `PhoneVerificationStatus` |
+| `DELETE /api/me/phone-verification` | none | `204`; idempotent; allowed while the feature is disabled |
+
+`PhoneVerificationStatus`:
+
+```json
+{
+  "available": true,
+  "verified": true,
+  "provider": "FIREBASE",
+  "verifiedAt": "2026-12-01T12:00:00Z",
+  "countryCode": "AR",
+  "lastDigits": "81",
+  "supportedCountries": ["AR"],
+  "recentAuthenticationRequired": true,
+  "recentAuthenticationMaxAgeSeconds": 300,
+  "attemptTtlSeconds": 600
+}
+```
+
+`available` is false when the feature is disabled, unconfigured in the environment or
+failing closed during an HMAC key transition. `provider`, `verifiedAt`, `countryCode` and
+`lastDigits` are null when `verified` is false. `recentAuthenticationRequired` is true
+when an association exists: replacing or removing it requires the primary `auth_time`
+to satisfy `now < auth_time + recentAuthenticationMaxAgeSeconds` (reauthenticate; token
+refresh does not update `auth_time`). The GET is side-effect free. A verification never
+expires by itself.
+
+`PhoneVerificationAttempt`: `{"attemptId": uuid, "phoneNumber": "+5491123456781",
+"countryCode": "AR", "expiresAt": instant, "serverTime": instant}`. Pass `phoneNumber`
+unchanged to Firebase `signInWithPhoneNumber`. The attempt is usable while
+`now < expiresAt` (expired at equality). Starting a new attempt supersedes any open one.
+Start never reveals whether a number is registered.
+
+Completion derives the number from the verified token; it must match the attempt's
+number. The phone token must be fresh: `now < auth_time + 300 s` (default), must not predate
+the attempt (`auth_time >= floorToSecond(attempt creation) − 60 s`, default skew; start the
+attempt before the phone sign-in), and its Firebase sign-in event must not have been used
+before by any account. All time decisions use the server clock read after the account and
+attempt locks are acquired. On success the
+association is created or replaced atomically and the attempt is consumed.
+
+Errors use `{code, error, message}`; messages never echo numbers or tokens.
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `PHONE_VERIFICATION_DISABLED` | 409 | feature disabled (start, completion) |
+| `PHONE_VERIFICATION_UNAVAILABLE` | 503 | not configured in this environment, or key-version transition (fail closed) |
+| `PHONE_VERIFICATION_INVALID_REQUEST` | 400 | malformed body, extra or missing property, non-string or blank value |
+| `PHONE_VERIFICATION_BODY_TOO_LARGE` | 413 | body above the configured limit |
+| `PHONE_NUMBER_INVALID` | 400 | not a valid international number |
+| `PHONE_NUMBER_UNSUPPORTED_COUNTRY` | 422 | country outside `supportedCountries` |
+| `PHONE_VERIFICATION_ATTEMPT_NOT_FOUND` | 404 | unknown attempt or another account's attempt |
+| `PHONE_VERIFICATION_ATTEMPT_EXPIRED` | 409 | `now >= expiresAt` |
+| `PHONE_VERIFICATION_ATTEMPT_STALE` | 409 | attempt completed, superseded, invalidated by removal or account deletion, or created under another key version |
+| `PHONE_PROOF_INVALID` | 422 | bad signature/project/issuer/audience, wrong sign-in provider, tenant, missing or invalid `phone_number`/`auth_time`, disabled account, provider time ahead of the server by more than 60 s |
+| `PHONE_PROOF_STALE` | 422 | token expired or revoked, `auth_time` too old (including refreshed tokens of an old sign-in), or the sign-in predates the attempt beyond the tolerance |
+| `PHONE_PROOF_IDENTITY_REJECTED` | 422 | the Firebase account is not phone-only (linked email/password/Google, email set, number changed) or is a Reals primary identity |
+| `PHONE_NUMBER_MISMATCH` | 422 | verified number differs from the attempt's number |
+| `PHONE_PROOF_ALREADY_USED` | 409 | this Firebase sign-in event was already consumed |
+| `PHONE_NUMBER_ALREADY_ASSOCIATED` | 409 | number held by another account (reported only after valid proof; never identifies the account) |
+| `PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED` | 403 | replacing or removing an association needs recent primary authentication |
+| `PHONE_VERIFICATION_RATE_LIMITED` | 429 | rolling per-account attempt quota (default 10 per 24 h); `Retry-After` integer seconds |
+| `PHONE_VERIFICATION_PROVIDER_UNAVAILABLE` | 503 | Firebase temporarily unreachable; retry while the token is fresh |
+| `RATE_LIMIT_EXCEEDED` | 429 | request bucket `phone-verification` (POST routes) or generic buckets |
+| `ACTIVE_PENALTY` / `USER_NOT_ACTIVE` | 409 | effective ban or inactive account observed under the account lock |
+
+Existing authentication, App Check, deleted-account and ban responses apply unchanged.
+Lifecycle: reversible account deletion closes open attempts and keeps the number
+reserved; restoration keeps the association; finalized deletion releases it.
+
 ## Second-chat lifecycle Web follow-ups (B1)
 
 The backend contract is sufficient for these follow-ups; no field was added. Web changes belong to the Web repository.
