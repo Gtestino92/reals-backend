@@ -215,7 +215,7 @@ class MatchControllerIntegrationTest : ControllerIT() {
         )
 
         val expectedFields = setOf(
-            "profileId", "displayName", "age", "bio", "city", "countryCode", "photos",
+            "phoneVerified", "profileId", "displayName", "age", "bio", "city", "countryCode", "photos",
             "profileQuestions", "affinityIndicators", "myPersonalMessageSubmitted",
             "partnerPersonalMessageSubmitted", "partnerPersonalMessageRead",
             "decisionRequiresPartnerPersonalMessageRead", "visualExpiresAt"
@@ -234,6 +234,7 @@ class MatchControllerIntegrationTest : ControllerIT() {
                         .with(authenticatedAs(requesterId))
                 )
                     .andExpect(status().isOk)
+                    .andExpect(jsonPath("$.phoneVerified", equalTo(false)))
                     .andExpect(jsonPath("$.city", equalTo(city)))
                     .andExpect(jsonPath("$.countryCode", equalTo(countryCode)))
                     .andExpect(jsonPath("$..latitude").doesNotExist())
