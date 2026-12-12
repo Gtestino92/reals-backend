@@ -29,6 +29,9 @@ jobs:
       - name: Check Bruno request variables
         run: python scripts/check_bruno_request_vars.py
 
+      - name: Check Java 21 baseline
+        run: python scripts/check_java_baseline.py
+
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
@@ -122,6 +125,20 @@ jobs:
           tags: ${{ steps.image_meta.outputs.tags }}
           cache-from: type=gha,scope=reals-backend
           cache-to: type=gha,scope=reals-backend,mode=max
+
+      - name: Verify runtime Java baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          JAVA_VERSION_OUTPUT="$(docker run --rm --entrypoint java reals-backend:ci -version 2>&1)"
+          echo "$JAVA_VERSION_OUTPUT"
+          JAVA_MAJOR="$(echo "$JAVA_VERSION_OUTPUT" | sed -nE '1s/^[^"]*"([0-9]+).*/\1/p')"
+
+          if [[ "$JAVA_MAJOR" != "21" ]]; then
+            echo "Runtime image uses Java ${JAVA_MAJOR:-unknown}; the supported baseline is Java 21." >&2
+            exit 1
+          fi
 
       - name: Scan backend image for critical vulnerabilities
         id: trivy_dev

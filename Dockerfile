@@ -1,22 +1,33 @@
 # syntax=docker/dockerfile:1.7
 
-FROM maven:3.10.0-eclipse-temurin-27 AS build
+# Java 21 is the supported build and runtime baseline. Both stages use the
+# eclipse-temurin 21 line, and Maven comes from the repository's Maven Wrapper
+# (.mvn/wrapper/maven-wrapper.properties), so the Maven version matches local and
+# CI builds and no composite maven:<version>-eclipse-temurin-<jdk> tag can change
+# the JDK major. The enforcer rule in pom.xml fails the build on any other JDK.
+FROM eclipse-temurin:21-jdk-jammy AS build
 
 WORKDIR /workspace
 
 ENV MAVEN_OPTS="-Dmaven.repo.local=/opt/maven-repository"
 
+COPY mvnw ./
+COPY .mvn .mvn
+
+# Install the wrapper's Maven distribution in its own cacheable layer.
+RUN sh ./mvnw -B --version
+
 COPY pom.xml ./
 
 # Keep prefetched dependencies in a layer that CI can export.
-RUN mvn -B -DskipTests dependency:go-offline
+RUN sh ./mvnw -B -DskipTests dependency:go-offline
 
 COPY src src
 COPY legal-documents legal-documents
 
-RUN mvn -B -DskipTests package
+RUN sh ./mvnw -B -DskipTests package
 
-FROM eclipse-temurin:25-jre-jammy
+FROM eclipse-temurin:21-jre-jammy
 
 ARG IMAGE_REPOSITORY="ghcr.io/gtestino92/reals-backend"
 ARG IMAGE_TAG="local"
