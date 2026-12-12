@@ -34,6 +34,9 @@ data class RateLimitProperties(
     val safetyReportCapacity: Int = 5,
     val safetyReportRefillTokens: Int = 5,
     val safetyReportRefillPeriodSeconds: Long = 86_400,
+    val phoneVerificationCapacity: Int = 10,
+    val phoneVerificationRefillTokens: Int = 10,
+    val phoneVerificationRefillPeriodSeconds: Long = 600,
 ) {
     init {
         require(contactImportCapacity > 0)
@@ -46,6 +49,7 @@ data class RateLimitProperties(
         validateRule("messages", messageCapacity, messageRefillTokens, messageRefillPeriodSeconds)
         validateRule("profile-photos", profilePhotoCapacity, profilePhotoRefillTokens, profilePhotoRefillPeriodSeconds)
         validateRule("safety-reports", safetyReportCapacity, safetyReportRefillTokens, safetyReportRefillPeriodSeconds)
+        validateRule("phone-verification", phoneVerificationCapacity, phoneVerificationRefillTokens, phoneVerificationRefillPeriodSeconds)
     }
 
     private fun validateRule(

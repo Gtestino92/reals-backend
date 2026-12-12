@@ -13,6 +13,7 @@ should not preserve completed work as history.
 - `configuration.md`: profile and environment variable reference.
 - `data-retention.md`: account, media and safety-data retention behavior.
 - `admin-auth.md`: administrative Google + TOTP authentication, grants and operator runbook.
+- `phone-verification.md`: optional phone possession verification (DEV-only), security boundary, key rotation, rollout and Web handoff.
 - `security-mvp.md`: MVP security posture and explicit limitations.
 - `storage-r2-configuration.md`: S3-compatible setup for shared/dev/prod-like application media storage, including R2 and hosted MinIO.
 - `matchmaking-ranking.md`: matching ranking modes and calibration notes.
