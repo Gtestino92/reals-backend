@@ -80,17 +80,21 @@ Guarantees (tested in `FirebaseTokenFilterTest`):
 Shared-directory risks and the fail-closed policy (claims-only checks, no extra network
 call on ordinary requests):
 
-- **Auxiliary account later acquires another credential** (direct Firebase SDK/REST
-  `linkWithCredential`): a password/Google token whose `firebase.identities` lists `phone`
-  and that maps to no Reals user is rejected (`401 AUTH_METHOD_NOT_ALLOWED`), so it can
-  never provision an account.
-- **Phone-linked identity on administrative paths**: administrative eligibility is denied
-  (`403 ADMIN_ACCESS_DENIED`) whenever the token lists a `phone` identity.
-- **Existing primary user links a phone** (not offered by Reals clients): ordinary access
-  is unchanged (the token is still password/Google). Phone sign-ins to that UID remain
-  rejected everywhere, and the UID is rejected as proof
-  (`PHONE_PROOF_IDENTITY_REJECTED`). Because Firebase allows one account per phone
-  number, such a number cannot be verified by anyone until it is unlinked.
+- **Any token listing a linked phone identity is rejected on every route**
+  (`401 AUTH_METHOD_NOT_ALLOWED`), whatever its sign-in provider and whether or not it maps
+  to a Reals user: ordinary, provisioning, deleted-account recovery, phone-verification and
+  administrative paths. The check reads `firebase.identities` from the already verified
+  token, before the account lookup.
+  - Auxiliary account that later acquired a password or Google credential (direct Firebase
+    SDK/REST `linkWithCredential`): can never provision or authenticate.
+  - Existing primary user who linked a phone (not offered by Reals clients): locked out of
+    Reals until the phone is unlinked in Firebase. Phone sign-ins to that UID are rejected
+    as well, and the UID is rejected as proof (`PHONE_PROOF_IDENTITY_REJECTED`). Because
+    Firebase allows one account per number, that number cannot be verified by anyone until
+    it is unlinked.
+  - Administrative eligibility additionally re-checks the claim (defense in depth).
+- **Identities without a linked phone** authenticate exactly as before with password or
+  Google.
 - **Proof checks the current account state**: the verifier calls `getUser(uid)` at
   submission and requires an enabled account whose only provider is `phone`, with no email
   and the same phone number. Credentials linked after token issuance therefore fail.
@@ -100,6 +104,18 @@ call on ordinary requests):
 Performance: ordinary requests gain only in-memory claim reads. Admin SDK calls added by
 this feature happen only on proof submission (`verifyIdToken(checkRevoked=true)` plus one
 `getUser`).
+
+Claims-only checks cannot establish historical provider membership. `firebase.identities`
+describes the account when the token was issued, nothing earlier. A Firebase user can link,
+change or unlink credentials through Firebase's public client APIs at any time. An auxiliary
+phone account that links a password and then unlinks its phone, or a primary account that
+unlinks a previously linked phone, presents tokens indistinguishable from an ordinary
+password or Google identity, and this policy no longer recognizes it. In particular, an
+auxiliary account converted that way could provision a new, separate Reals account (it
+still cannot take over an existing one: identity is the Firebase UID). The backend does not
+keep a history of auxiliary UIDs, does not query Firebase on the ordinary hot path and never
+deletes or modifies Firebase accounts to close this gap. This is a production activation
+blocker (section 8).
 
 Remaining limitations of sharing one project (no tenant or project isolation):
 
@@ -112,7 +128,10 @@ Remaining limitations of sharing one project (no tenant or project isolation):
 - Firebase project-level settings (enabled providers, SMS region policy, quotas, test
   numbers) apply to primary and auxiliary sign-ins alike. Enabling the phone provider makes
   phone sign-in technically available for the whole project; the backend refuses such
-  tokens as credentials.
+  tokens as credentials. **Disabling the backend feature (`PHONE_VERIFICATION_ENABLED=false`)
+  does not disable the project-wide Firebase Phone provider**: clients can still create
+  phone accounts and trigger SMS directly against Firebase until the provider is disabled in
+  the Firebase console.
 - Full isolation would require a separate Firebase project or Identity Platform tenant.
   It is not claimed.
 
@@ -132,9 +151,10 @@ Remaining limitations of sharing one project (no tenant or project isolation):
    `sign_in_provider = phone`; no tenant; `identities == {phone}`; no email; E.164
    `phone_number`; integer `auth_time`; current account phone-only, enabled, same number.
 6. Backend validation, domain part, in one transaction under the user-row lock then the
-   attempt-row lock: account active and not banned; attempt owned, open, current key
+   attempt-row lock; `now` is read only after both locks are held: account active and not banned; attempt owned, open, current key
    version and `now < expiresAt`; key state compatible; proof fresh
-   (`auth_time <= now + proofClockSkew` and `now < auth_time + proofMaxAge`); the number
+   (`auth_time <= now + proofClockSkew` and `now < auth_time + proofMaxAge`); proof not
+   older than the attempt (`auth_time >= floorToSecond(created_at) - proofClockSkew`); the number
    derived **from the token** normalizes, is supported and its digest equals the attempt's
    digest; provider subject is not a Reals primary identity; recent primary authentication
    if an association exists; the number is not owned by another account; the
@@ -147,13 +167,20 @@ selects the attempt digest that the token must match.
 
 ### Time boundaries
 
-All comparisons use the backend clock. "Allowed while `now < deadline`; expired at
+All comparisons use the backend clock, read **after** the user-row lock (and, on
+completion, the attempt-row lock) is acquired, so a request that waited for a lock is
+judged, stamped and quota-counted at the moment it decides. The same reading drives
+attempt expiry, proof freshness and the attempt-relative check, recent primary
+authentication, the rolling quota, effective-ban evaluation and every persisted timestamp
+(`created_at`, `expires_at`, `verified_at`, `closed_at`). The unlocked completion precheck
+only avoids provider calls; it never decides. "Allowed while `now < deadline`; expired at
 equality."
 
 | Rule | Default | Boundary |
 | --- | --- | --- |
 | Attempt lifetime | 10 min | usable while `now < created_at + attemptTtl` |
 | Provider proof freshness | 5 min | fresh while `now < auth_time + proofMaxAge`; also requires `auth_time <= now + 60 s` |
+| Proof not older than attempt | 60 s skew + seconds precision | accepted while `auth_time >= floorToSecond(created_at) − proofClockSkew`; equality accepted |
 | Recent primary authentication | 5 min | recent while `now < primary auth_time + recentAuthenticationMaxAge` |
 | Rolling attempt quota | 10 per 24 h | counts attempts with `created_at > now − 24 h`; a timestamp exactly 24 h old has expired |
 | Replay record retention | `auth_time + proofMaxAge + 10 min` | deleted when `retain_until <= now` |
@@ -162,7 +189,12 @@ Firebase `auth_time` has one-second precision and is truncated, so the real auth
 happened up to one second after `auth_time`; using `auth_time` makes freshness slightly
 stricter, never looser. Freshness uses `auth_time`, not `iat`: a refreshed token from an
 old phone sign-in has a new `iat` but the old `auth_time` and is `PHONE_PROOF_STALE`.
-Primary recent authentication also uses `auth_time`; clients must reauthenticate
+The attempt-relative rule rejects a phone sign-in completed materially before the attempt
+was created, even when it is still within the 5-minute freshness window
+(`PHONE_PROOF_STALE`). Firebase floors `auth_time` to whole seconds, so a sign-in at or after
+`created_at` always satisfies `auth_time >= floorToSecond(created_at)`; `proofClockSkew`
+(default 60 s) additionally tolerates a provider clock behind the backend clock. A sign-in
+up to that tolerance before the attempt is therefore accepted. Primary recent authentication also uses `auth_time`; clients must reauthenticate
 (`reauthenticateWithCredential` / `reauthenticateWithPopup`), not refresh the token.
 
 ### Replay protection versus challenge binding
@@ -174,10 +206,12 @@ unlinking and replacement, for as long as it could otherwise be accepted (freshn
 plus a 10-minute inter-instance clock margin). Two distinct sign-ins of one auxiliary
 account within the same second share a key; the second is rejected (fail-closed).
 
-This is **replay protection, not cryptographic challenge binding**. A standard Firebase ID
+This is **replay protection, not cryptographic challenge binding**. The attempt-relative
+`auth_time` rule is a temporal consistency check, not a binding either. A standard Firebase ID
 token does not contain the Reals attempt identifier. A stolen, previously unused phone
 token can be submitted by whoever holds it, within its freshness window, for an attempt
-started by an authenticated Reals account for the same number. Mitigations: short
+started by an authenticated Reals account for the same number, provided that sign-in happened
+no earlier than the attempt's creation minus the skew tolerance. Mitigations: short
 freshness and attempt windows, attempts owned by the authenticated account, required match
 between attempted and verified number, App Check on every request, the token travelling
 only in a TLS request body, and Web keeping the secondary session in memory and discarding
@@ -314,14 +348,22 @@ real-SMS tokens. Hosted DEV verifications therefore prove only that the flow wor
 Production stays disabled until all of the following are done and reviewed:
 
 1. Remove the startup refusal deliberately in a reviewed change.
-2. Remove every fictional test number from the production Firebase project, revoke
+2. Resolve or explicitly accept the shared Firebase user-directory credential-management
+   risk (section 3): claims-only checks cannot recognize auxiliary or primary accounts
+   whose phone credential was unlinked, and Firebase public APIs let users link, change and
+   unlink credentials. Options include a dedicated Firebase project or Identity Platform
+   tenant for auxiliary phone accounts, or a reviewed server-side record of auxiliary
+   UIDs checked at provisioning.
+3. Remove every fictional test number from the production Firebase project, revoke
    refresh tokens of auxiliary accounts created with them and purge associations created
    from test numbers (or use a project that never had them).
-3. Upgrade plan / enable real SMS, validate real delivery, the region policy, the daily
-   quota, reCAPTCHA/app verification and abuse alerting.
-4. Enforce App Check on Identity Toolkit if supported for the chosen client setup.
-5. Update the privacy notice and processing records (section 9) and publish them.
-6. Run the real-SMS functional QA and a production-like replay/concurrency review.
+4. Upgrade plan / enable real SMS, validate real delivery, the region policy, the daily
+   quota, reCAPTCHA/app verification and abuse alerting. The Firebase Phone provider is
+   project-wide and stays usable directly against Firebase even while the backend flag is
+   off; disable it in the console whenever the feature is not in use.
+5. Enforce App Check on Identity Toolkit if supported for the chosen client setup.
+6. Update the privacy notice and processing records (section 9) and publish them.
+7. Run the real-SMS functional QA and a production-like replay/concurrency review.
 
 ## 9. Provider data processing and privacy notice
 
@@ -386,7 +428,9 @@ Manual DEV QA checklist (after Web exists):
 2. If `verified` (replacement) and the primary sign-in is older than
    `recentAuthenticationMaxAgeSeconds`, reauthenticate the primary user first
    (password prompt or Google popup), then refresh the primary ID token.
-3. `POST /attempts {phoneNumber}` with international input (`+54 9 …`). Keep `attemptId`
+3. `POST /attempts {phoneNumber}` with international input (`+54 9 …`) **before** calling
+   `signInWithPhoneNumber`. Never reuse a phone sign-in completed before the current attempt
+   was created (`PHONE_PROOF_STALE`). Keep `attemptId`
    and `expiresAt`; show a countdown against `expiresAt` using `serverTime` for offset.
 4. Run Firebase phone sign-in on the secondary instance.
 5. `POST /attempts/{attemptId}/completion {idToken}` promptly (proof must be < 5 minutes
@@ -407,12 +451,13 @@ Manual DEV QA checklist (after Web exists):
 | `PHONE_VERIFICATION_RATE_LIMITED` | 429 | honor `Retry-After` (seconds) |
 | `RATE_LIMIT_EXCEEDED` | 429 | generic bucket; honor `Retry-After` |
 | `PHONE_VERIFICATION_ATTEMPT_NOT_FOUND` / `_EXPIRED` / `_STALE` | 404 / 409 / 409 | discard state, refresh status, start again |
-| `PHONE_PROOF_INVALID` / `PHONE_PROOF_STALE` | 422 | restart phone sign-in for a new token (same attempt if not expired) |
+| `PHONE_PROOF_INVALID` / `PHONE_PROOF_STALE` | 422 | restart phone sign-in for a new token (same attempt if not expired); `STALE` also covers a sign-in that predates the attempt |
 | `PHONE_PROOF_IDENTITY_REJECTED` | 422 | this number cannot be verified (linked to another sign-in method); no retry |
 | `PHONE_NUMBER_MISMATCH` | 422 | the code was confirmed for another number; restart |
 | `PHONE_PROOF_ALREADY_USED` | 409 | refresh status (a double submit may already have succeeded); otherwise restart phone sign-in |
 | `PHONE_NUMBER_ALREADY_ASSOCIATED` | 409 | "This number can't be used with this account"; never imply who owns it |
 | `ACTIVE_PENALTY`, `USER_NOT_ACTIVE`, account/ban 401/403 codes | various | existing handling |
+| `AUTH_METHOD_NOT_ALLOWED` | 401 | the primary Firebase account has a linked phone credential (or another disallowed method); Reals access requires unlinking it. Never link a phone to the primary user |
 
 ### Retry, cancellation and removal
 
@@ -433,6 +478,7 @@ backends.
 
 ### Known limitations
 
-No cryptographic binding of the phone token to the attempt; recycled numbers; shared
+No cryptographic binding of the phone token to the attempt (only replay and attempt-relative
+time checks); recycled numbers; claims-only detection of phone-linked identities; shared
 Firebase project (section 3); SMS abuse bounded only by provider controls; Firebase
 auxiliary accounts are not cleaned up.

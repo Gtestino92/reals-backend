@@ -903,34 +903,73 @@ class FirebaseTokenFilterTest {
     }
 
     @Test
-    fun `existing users with a linked phone keep ordinary access but never administrative access`() {
+    fun `existing primary users with a linked phone are rejected on every route without a database read`() {
         val adminAccessService = mock(com.reals.backend.adminauth.AdminAccessService::class.java)
         `when`(adminAccessService.eligible(Mockito.any() ?: anyIdentity())).thenReturn(true)
         val filter = FirebaseTokenFilter(
             EnvironmentExposurePolicy.forActiveProfiles("prod"), userService, penaltyService,
             firebaseTokenAuthenticationVerifier, adminAccessService
         )
-        fun adminStatus(identities: Map<String, Any>): Int {
-            val token = phoneClaimsToken(uid = "admin-uid", providerValue = "google.com", identities = identities)
-            `when`(firebaseTokenAuthenticationVerifier.verifyAdministrative("admin-token")).thenReturn(token)
-            `when`(firebaseTokenAuthenticationVerifier.verify("admin-token")).thenReturn(token)
-            `when`(userService.findAccessStateByFirebaseUid(eqString("admin-uid"), anyOffsetDateTime()))
-                .thenReturn(user(firebaseUid = "admin-uid", email = "admin@example.com", authOrigin = UserAuthOrigin.GOOGLE))
-            val request = authorizedRequest("GET", "/api/admin-auth/status", "admin-token").apply {
+        fun status(provider: String, identities: Map<String, Any>, method: String, path: String): Int {
+            val token = phoneClaimsToken(uid = "primary-uid", providerValue = provider, identities = identities)
+            `when`(firebaseTokenAuthenticationVerifier.verifyAdministrative("primary-token")).thenReturn(token)
+            `when`(firebaseTokenAuthenticationVerifier.verify("primary-token")).thenReturn(token)
+            `when`(userService.findAccessStateByFirebaseUid(eqString("primary-uid"), anyOffsetDateTime()))
+                .thenReturn(user(firebaseUid = "primary-uid", email = "primary@example.com", authOrigin = UserAuthOrigin.EMAIL_PASSWORD))
+            val request = authorizedRequest(method, path, "primary-token").apply {
                 setAttribute(com.reals.backend.config.security.appcheck.FirebaseAppCheckFilter.VALID_APP_ID_ATTRIBUTE, "1:1:web:abc")
             }
             val response = MockHttpServletResponse()
-            filter.doFilter(request, response, MockFilterChain())
+            val chain = MockFilterChain()
+            filter.doFilter(request, response, chain)
             SecurityContextHolder.clearContext()
+            if (response.status == 401) {
+                assertTrue(response.contentAsString.contains("AUTH_METHOD_NOT_ALLOWED"))
+                assertEquals(null, chain.request)
+            }
             return response.status
         }
+        val linked = mapOf("phone" to listOf("+5491123456781"))
+        val routes = listOf(
+            "GET" to "/api/me",
+            "POST" to "/api/me/provision",
+            "GET" to "/api/me/bootstrap",
+            "POST" to "/api/me/reactivation",
+            "GET" to "/api/me/phone-verification",
+            "DELETE" to "/api/me/phone-verification",
+            "GET" to "/api/admin-auth/status"
+        )
 
-        assertEquals(200, adminStatus(mapOf("google.com" to listOf("1"))))
-        assertEquals(403, adminStatus(mapOf("google.com" to listOf("1"), "phone" to listOf("+5491123456781"))))
+        // Without a linked phone, password and Google primaries are unchanged.
+        listOf(
+            "password" to mapOf<String, Any>("email" to listOf("primary@example.com")),
+            "google.com" to mapOf<String, Any>("google.com" to listOf("1"), "email" to listOf("primary@example.com"))
+        ).forEach { (provider, identities) ->
+            assertEquals(200, status(provider, identities, "GET", "/api/me"), provider)
+            assertEquals(200, status(provider, identities, "GET", "/api/admin-auth/status"), provider)
+        }
+        Mockito.clearInvocations(userService)
 
-        val ordinary = MockHttpServletResponse()
-        filter.doFilter(authorizedRequest("GET", "/api/me", "admin-token"), ordinary, MockFilterChain())
-        assertEquals(200, ordinary.status)
+        // The same primaries with a phone linked through Firebase's public APIs fail closed everywhere.
+        listOf("password", "google.com").forEach { provider ->
+            routes.forEach { (method, path) ->
+                assertEquals(401, status(provider, linked + mapOf("email" to listOf("primary@example.com")), method, path), "$provider $path")
+            }
+        }
+        Mockito.verify(userService, Mockito.never()).findAccessStateByFirebaseUid(Mockito.anyString(), anyOffsetDateTime())
+    }
+
+    @Test
+    fun `phone link check reads only verified token claims`() {
+        val token = phoneClaimsToken(uid = "claims-only", providerValue = "password", identities = mapOf("phone" to listOf("+5491123456781")))
+        `when`(firebaseTokenAuthenticationVerifier.verify("claims-only-token")).thenReturn(token)
+        val response = MockHttpServletResponse()
+        localFilter.doFilter(authorizedRequest("GET", "/api/me", "claims-only-token"), response, MockFilterChain())
+        assertEquals(401, response.status)
+        // Ordinary path: only the cached verifier, never the administrative (network revocation) check.
+        Mockito.verify(firebaseTokenAuthenticationVerifier).verify("claims-only-token")
+        Mockito.verify(firebaseTokenAuthenticationVerifier, Mockito.never()).verifyAdministrative(Mockito.anyString())
+        Mockito.verifyNoInteractions(userService, penaltyService)
     }
 
     private fun anyIdentity(): com.reals.backend.adminauth.AdminRequestIdentity =

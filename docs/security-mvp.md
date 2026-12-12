@@ -488,9 +488,13 @@ Phone verification (`phone-verification.md`) shares the Firebase project with pr
 authentication. Firebase phone-authenticated tokens are rejected as credentials on every
 route (`UNSUPPORTED_AUTH_PROVIDER`); they are validated only as completion evidence by a
 dedicated verifier that requires a phone-only, enabled, non-primary auxiliary account,
-fresh `auth_time` and an unused sign-in event. Phone-linked identities can never provision
-an account or obtain administrative access (claims-only checks, no extra network call).
-The proof is not cryptographically bound to the Reals attempt; replay protection, short
-windows, owned attempts and number matching reduce the residual risk. Backend limits do
+fresh `auth_time` not predating the attempt and an unused sign-in event. Any token whose
+claims list a linked phone identity is rejected on every route, including existing primary
+accounts (claims-only, no extra network call). Claims cannot establish historical provider
+membership: an identity that unlinks its phone through Firebase's public APIs is no longer
+recognizable, which is a production activation blocker. Disabling the backend feature does
+not disable the project-wide Firebase Phone provider. The proof is not cryptographically
+bound to the Reals attempt; replay protection, attempt-relative time checks, short windows,
+owned attempts and number matching reduce the residual risk. Backend limits do
 not limit SMS sending, which depends on Firebase quota, region policy and app
 verification; their real-SMS enforcement is unverified. Production remains disabled.

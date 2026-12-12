@@ -11,7 +11,8 @@ internal object FirebaseTokenClaims {
 
     /**
      * True when the token's `firebase.identities` lists the phone provider. Reals primary identities are
-     * password or Google only; a phone-linked identity is never provisioned or granted administrative access.
+     * password or Google only; any phone-linked identity is rejected for every request. The claim reflects
+     * the account at token issuance only and says nothing about credentials linked or unlinked earlier.
      */
     fun phoneLinked(token: FirebaseToken): Boolean {
         val firebase = token.claims["firebase"] as? Map<*, *> ?: return false

@@ -21,6 +21,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /**
@@ -31,9 +32,12 @@ import java.util.UUID
  * before the transaction; all mutable state is revalidated under the lock. Uniqueness of numbers and
  * provider authentication events is backed by PostgreSQL constraints.
  *
- * Time boundaries (backend clock, `now`):
+ * Time boundaries (backend clock, `now`, read after the aggregate and attempt locks are held, so a request
+ * that waited for a lock is judged at the time it actually decides and mutates):
  * - attempt usable while `now < expires_at`; expired at equality;
  * - provider proof fresh while `now < auth_time + proofMaxAge` and `auth_time <= now + proofClockSkew`;
+ * - provider proof not older than its attempt: `auth_time >= floorToSecond(attempt.created_at) - proofClockSkew`
+ *   (Firebase `auth_time` is truncated to whole seconds; the skew bounds provider clock lag);
  * - primary authentication recent while `now < auth_time + recentAuthenticationMaxAge`;
  * - rolling attempt quota counts attempts with `created_at > now - 24h`.
  */
@@ -66,9 +70,10 @@ class PhoneVerificationService(
         if (!numbers.supported(number)) throw PhoneVerificationError.unsupportedCountry()
 
         return transactions.execute {
+            users.lockActiveUserOrThrow(userId, "Phone verification")
             val now = clock.instant()
             val nowAt = now.atUtc()
-            lockEligibleUser(userId, nowAt)
+            requireNotBanned(userId, nowAt)
             requireCompatibleKeyState(repository.keyStateVersion())
             if (repository.findAssociation(userId) != null && !recentlyAuthenticated(primary, now)) {
                 throw PhoneVerificationError.recentAuthenticationRequired()
@@ -103,8 +108,8 @@ class PhoneVerificationService(
 
     fun remove(userId: UUID, primary: PrimaryAuthentication) {
         transactions.executeWithoutResult {
-            val now = clock.instant()
             users.lockActiveUserOrThrow(userId, "Remove verified phone number")
+            val now = clock.instant()
             if (repository.findAssociation(userId) != null) {
                 if (!recentlyAuthenticated(primary, now)) throw PhoneVerificationError.recentAuthenticationRequired()
                 repository.deleteAssociation(userId)
@@ -120,16 +125,22 @@ class PhoneVerificationService(
         attemptId: UUID,
         possession: VerifiedPhonePossession
     ): PhoneVerificationStatus {
+        // Lock order: users row, then attempt row. The authoritative time is read only once both are held.
+        users.lockActiveUserOrThrow(userId, "Phone verification")
+        val attempt = repository.lockAttempt(attemptId)
         val now = clock.instant()
         val nowAt = now.atUtc()
-        lockEligibleUser(userId, nowAt)
-        val attempt = repository.lockAttempt(attemptId)
+        requireNotBanned(userId, nowAt)
         validateAttempt(attempt, userId, now)
         attempt!!
         requireCompatibleKeyState(repository.keyStateVersion())
 
         if (possession.authenticatedAt.isAfter(now.plus(properties.proofClockSkew))) throw PhoneVerificationError.proofInvalid()
         if (!now.isBefore(possession.authenticatedAt.plus(properties.proofMaxAge))) throw PhoneVerificationError.proofStale()
+        // A phone sign-in completed before this attempt existed is not evidence for it (not a cryptographic binding).
+        if (possession.authenticatedAt.isBefore(earliestAcceptedAuthentication(attempt.createdAt.toInstant()))) {
+            throw PhoneVerificationError.proofStale()
+        }
 
         val number = numbers.normalize(possession.phoneNumber) ?: throw PhoneVerificationError.proofInvalid()
         if (!numbers.supported(number)) throw PhoneVerificationError.unsupportedCountry()
@@ -179,8 +190,15 @@ class PhoneVerificationService(
         if (!now.isBefore(attempt.expiresAt.toInstant())) throw PhoneVerificationError.attemptExpired()
     }
 
-    private fun lockEligibleUser(userId: UUID, now: OffsetDateTime) {
-        users.lockActiveUserOrThrow(userId, "Phone verification")
+    /**
+     * Firebase `auth_time` is truncated to whole seconds, so an authentication at or after `createdAt` has
+     * `auth_time >= floorToSecond(createdAt)`; `proofClockSkew` additionally tolerates a provider clock behind ours.
+     */
+    internal fun earliestAcceptedAuthentication(attemptCreatedAt: Instant): Instant =
+        attemptCreatedAt.truncatedTo(ChronoUnit.SECONDS).minus(properties.proofClockSkew)
+
+    /** Call only while holding the user-row lock, with a time read after acquiring it. */
+    private fun requireNotBanned(userId: UUID, now: OffsetDateTime) {
         if (penalties.resolveEffectiveBan(userId, now) != null) {
             throw DomainConflictException(DomainErrorCode.ACTIVE_PENALTY, "Phone verification is unavailable while an account ban is effective")
         }

@@ -905,6 +905,9 @@ Every request uses the ordinary primary credentials (`Authorization: Bearer <pri
 Firebase ID token>` from password or Google sign-in, plus `X-Firebase-AppCheck`). A
 Firebase phone-authenticated token is never accepted in `Authorization` (`401
 UNSUPPORTED_AUTH_PROVIDER`); it is submitted only as `idToken` in the completion body.
+Any Firebase token whose verified `firebase.identities` lists a linked `phone` credential is
+rejected on every route with `401 AUTH_METHOD_NOT_ALLOWED`, including password or Google
+tokens of existing accounts; identities without a linked phone are unaffected.
 All responses, including errors, carry `Cache-Control: no-store`. Request bodies are JSON
 objects with exactly the listed property, at most 8192 bytes.
 
@@ -947,8 +950,11 @@ unchanged to Firebase `signInWithPhoneNumber`. The attempt is usable while
 Start never reveals whether a number is registered.
 
 Completion derives the number from the verified token; it must match the attempt's
-number. The phone token must be fresh: `now < auth_time + 300 s` (default) and its
-Firebase sign-in event must not have been used before by any account. On success the
+number. The phone token must be fresh: `now < auth_time + 300 s` (default), must not predate
+the attempt (`auth_time >= floorToSecond(attempt creation) − 60 s`, default skew; start the
+attempt before the phone sign-in), and its Firebase sign-in event must not have been used
+before by any account. All time decisions use the server clock read after the account and
+attempt locks are acquired. On success the
 association is created or replaced atomically and the attempt is consumed.
 
 Errors use `{code, error, message}`; messages never echo numbers or tokens.
@@ -965,7 +971,7 @@ Errors use `{code, error, message}`; messages never echo numbers or tokens.
 | `PHONE_VERIFICATION_ATTEMPT_EXPIRED` | 409 | `now >= expiresAt` |
 | `PHONE_VERIFICATION_ATTEMPT_STALE` | 409 | attempt completed, superseded, invalidated by removal or account deletion, or created under another key version |
 | `PHONE_PROOF_INVALID` | 422 | bad signature/project/issuer/audience, wrong sign-in provider, tenant, missing or invalid `phone_number`/`auth_time`, disabled account, provider time ahead of the server by more than 60 s |
-| `PHONE_PROOF_STALE` | 422 | token expired or revoked, or `auth_time` too old (including refreshed tokens of an old sign-in) |
+| `PHONE_PROOF_STALE` | 422 | token expired or revoked, `auth_time` too old (including refreshed tokens of an old sign-in), or the sign-in predates the attempt beyond the tolerance |
 | `PHONE_PROOF_IDENTITY_REJECTED` | 422 | the Firebase account is not phone-only (linked email/password/Google, email set, number changed) or is a Reals primary identity |
 | `PHONE_NUMBER_MISMATCH` | 422 | verified number differs from the attempt's number |
 | `PHONE_PROOF_ALREADY_USED` | 409 | this Firebase sign-in event was already consumed |

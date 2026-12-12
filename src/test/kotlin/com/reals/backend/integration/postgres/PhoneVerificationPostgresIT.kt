@@ -445,7 +445,192 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
         assertFailsWith<DataIntegrityViolationException> { insert(owner(), contactIdentifier(numberB)) }
     }
 
+    // ---- R1: authoritative time is read after the locks are held --------------------------------------
+
+    @Test
+    fun `completion waiting for the user lock is judged expired when the clock crosses the attempt deadline`() {
+        val user = owner()
+        val created = clock.instant()
+        val attempt = service.start(user, fresh(), numberA).attemptId
+        stubProof("wait-expiry.t.s", numberA, authenticatedAt = created)
+        clock.set(created.plus(Duration.ofMinutes(4)))
+        val primary = fresh()
+
+        val outcome = whileUserLockHeld(user, cross = { clock.set(created.plus(Duration.ofMinutes(10))) }) {
+            service.complete(user, primary, attempt, "wait-expiry.t.s")
+        }
+
+        assertEquals("PHONE_VERIFICATION_ATTEMPT_EXPIRED", (outcome.exceptionOrNull() as PhoneVerificationError).code)
+        assertNull(repository.findAssociation(user))
+    }
+
+    @Test
+    fun `completion waiting for the user lock is judged stale when the clock crosses the proof freshness deadline`() {
+        val user = owner()
+        val created = clock.instant()
+        val attempt = service.start(user, fresh(), numberA).attemptId
+        stubProof("wait-fresh.t.s", numberA, authenticatedAt = created)
+        clock.set(created.plus(Duration.ofMinutes(4)))
+        val primary = fresh()
+
+        val outcome = whileUserLockHeld(user, cross = { clock.set(created.plus(Duration.ofMinutes(5))) }) {
+            service.complete(user, primary, attempt, "wait-fresh.t.s")
+        }
+
+        assertEquals("PHONE_PROOF_STALE", (outcome.exceptionOrNull() as PhoneVerificationError).code)
+        assertTrue(repository.findAttempt(attempt)!!.open)
+    }
+
+    @Test
+    fun `removal waiting for the user lock requires reauthentication once the primary sign-in ages out`() {
+        val user = owner()
+        verify(user, numberA)
+        val signedInAt = clock.instant()
+        clock.set(signedInAt.plus(Duration.ofMinutes(4)))
+
+        val outcome = whileUserLockHeld(user, cross = { clock.set(signedInAt.plus(Duration.ofMinutes(5))) }) {
+            service.remove(user, PrimaryAuthentication(signedInAt))
+        }
+
+        assertEquals("PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED", (outcome.exceptionOrNull() as PhoneVerificationError).code)
+        assertNotNull(repository.findAssociation(user))
+    }
+
+    @Test
+    fun `start waiting for the user lock sees the rolling quota reopen and stamps the post-lock time`() {
+        val user = owner()
+        val first = clock.instant()
+        repeat(6) { service.start(user, fresh(), numberB) }
+        clock.set(first.plus(Duration.ofHours(24)).minusSeconds(1))
+        assertCode("PHONE_VERIFICATION_RATE_LIMITED") { service.start(user, fresh(), numberB) }
+        val reopened = first.plus(Duration.ofHours(24))
+
+        val outcome = whileUserLockHeld(user, cross = { clock.set(reopened) }) {
+            service.start(user, PrimaryAuthentication(reopened), numberB)
+        }
+
+        val started = outcome.getOrThrow()
+        assertEquals(reopened.atOffset(ZoneOffset.UTC), started.serverTime)
+        assertEquals(reopened.plus(Duration.ofMinutes(10)).atOffset(ZoneOffset.UTC), started.expiresAt)
+        assertEquals(reopened, repository.findAttempt(started.attemptId)!!.createdAt.toInstant())
+    }
+
+    @Test
+    fun `start waiting for the user lock evaluates the effective ban at the post-lock time`() {
+        val user = owner()
+        val banned = clock.instant()
+        penaltyService.createTemporaryPenalty(user, "phone verification lock test", Duration.ofMinutes(2), now = banned.atOffset(ZoneOffset.UTC))
+        clock.set(banned.plus(Duration.ofMinutes(1)))
+        assertFailsWith<DomainConflictException> { service.start(user, fresh(), numberA) }
+
+        val outcome = whileUserLockHeld(user, cross = { clock.set(banned.plus(Duration.ofMinutes(3))) }) {
+            service.start(user, fresh(), numberA)
+        }
+
+        assertTrue(outcome.isSuccess, outcome.exceptionOrNull()?.toString())
+    }
+
+    @Test
+    fun `verification timestamp is the time after acquiring the locks`() {
+        val user = owner()
+        val created = clock.instant()
+        val attempt = service.start(user, fresh(), numberA).attemptId
+        stubProof("wait-stamp.t.s", numberA, authenticatedAt = created)
+        clock.set(created.plus(Duration.ofMinutes(1)))
+        val decided = created.plus(Duration.ofMinutes(2))
+
+        val outcome = whileUserLockHeld(user, cross = { clock.set(decided) }) {
+            service.complete(user, PrimaryAuthentication(decided), attempt, "wait-stamp.t.s")
+        }
+
+        assertEquals(decided.atOffset(ZoneOffset.UTC), outcome.getOrThrow().verifiedAt)
+        assertEquals(decided, repository.findAssociation(user)!!.verifiedAt.toInstant())
+    }
+
+    // ---- R2: provider authentication must not predate the attempt -------------------------------------
+
+    @Test
+    fun `phone authentication predating the attempt beyond precision and skew tolerance is stale`() {
+        // Attempt created at a fractional second; tolerance is floorToSecond(created_at) - 60 s.
+        val created = Instant.parse("2026-12-01T12:00:00.700Z")
+        clock.set(created)
+        val floor = Instant.parse("2026-12-01T12:00:00Z")
+
+        fun outcome(number: String, authenticatedAt: Instant): Result<*> {
+            val user = owner()
+            clock.set(created)
+            val attempt = service.start(user, fresh(), number).attemptId
+            val token = "predate.${UUID.randomUUID()}.sig"
+            stubProof(token, number, authenticatedAt = authenticatedAt)
+            clock.set(created.plusSeconds(30))
+            return runCatching { service.complete(user, fresh(), attempt, token) }
+        }
+
+        // 61 s before the floored creation second: fresh by age, but earlier than the attempt allows.
+        assertEquals("PHONE_PROOF_STALE",
+            (outcome("+5491123456701", floor.minusSeconds(61)).exceptionOrNull() as PhoneVerificationError).code)
+        // Exactly at the tolerance boundary: accepted.
+        assertTrue(outcome("+5491123456702", floor.minusSeconds(60)).isSuccess)
+        // Seconds precision: auth_time truncated below the fractional creation time is accepted.
+        assertTrue(outcome("+5491123456703", floor).isSuccess)
+        // After the attempt started.
+        assertTrue(outcome("+5491123456704", created.plusSeconds(20).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)).isSuccess)
+    }
+
+    @Test
+    fun `predating rejection preserves the attempt and does not consume the event`() {
+        val user = owner()
+        val created = clock.instant()
+        val old = randomEvent()
+        val attempt = service.start(user, fresh(), numberA).attemptId
+        stubProof("old.sign.in", numberA, authenticatedAt = created.minusSeconds(120), event = old)
+        assertCode("PHONE_PROOF_STALE") { service.complete(user, fresh(), attempt, "old.sign.in") }
+        assertTrue(repository.findAttempt(attempt)!!.open)
+        assertEquals(0, countRows("phone_verification_proof_events"))
+        stubProof("new.sign.in", numberA, authenticatedAt = created)
+        assertTrue(service.complete(user, fresh(), attempt, "new.sign.in").verified)
+    }
+
     // ---- helpers ------------------------------------------------------------------------------------
+
+    /**
+     * Holds the user's row lock in another transaction, starts [call], waits deterministically until PostgreSQL
+     * reports the call blocked on a lock, applies [cross] (moving the injected clock) and releases the lock.
+     */
+    private fun <T> whileUserLockHeld(user: UUID, cross: () -> Unit, call: () -> T): Result<T> {
+        val pool = Executors.newFixedThreadPool(2)
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            val holder = pool.submit {
+                transactions.executeWithoutResult {
+                    jdbcTemplate.queryForList("select id from users where id = ? for update", user)
+                    locked.countDown()
+                    check(release.await(30, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(locked.await(30, TimeUnit.SECONDS))
+            val contender = pool.submit(Callable { runCatching(call) })
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (blockedOnLock() == 0) {
+                check(!contender.isDone) { "Contender finished without waiting: ${contender.get()}" }
+                check(System.nanoTime() < deadline) { "Contender never waited for the user lock" }
+                Thread.onSpinWait()
+            }
+            cross()
+            release.countDown()
+            holder.get(30, TimeUnit.SECONDS)
+            return contender.get(30, TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    private fun blockedOnLock(): Int = jdbcTemplate.queryForObject(
+        "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()",
+        Int::class.java
+    )!!
 
     private fun owner(): UUID = userService.createUser("phone-${UUID.randomUUID()}@example.invalid").id
 
