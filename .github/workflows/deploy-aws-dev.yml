@@ -51,7 +51,7 @@ jobs:
           : "${BACKEND_BASE_URL:?BACKEND_BASE_URL is required on the dev GitHub Environment}"
 
       - name: Checkout selected development revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: development
