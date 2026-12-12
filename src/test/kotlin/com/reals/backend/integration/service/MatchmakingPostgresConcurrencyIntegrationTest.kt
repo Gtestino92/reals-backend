@@ -38,9 +38,9 @@ import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
-import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -619,9 +619,6 @@ class MatchmakingPostgresConcurrencyIntegrationTest {
         )
     }
 
-    private class KPostgreSQLContainer(imageName: String) :
-        PostgreSQLContainer<KPostgreSQLContainer>(imageName)
-
     companion object {
 
         private const val BUENOS_AIRES_LATITUDE = -34.6037
@@ -629,7 +626,7 @@ class MatchmakingPostgresConcurrencyIntegrationTest {
 
         @Container
         @JvmStatic
-        private val postgres = KPostgreSQLContainer("postgres:16-alpine")
+        private val postgres = PostgreSQLContainer("postgres:16-alpine")
 
         @JvmStatic
         @DynamicPropertySource

@@ -18,9 +18,9 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
-import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -385,9 +385,6 @@ class MatchmakingLargeQueuePostgresIntegrationTest {
         val enteredAt: OffsetDateTime
     )
 
-    private class KPostgreSQLContainer(imageName: String) :
-        PostgreSQLContainer<KPostgreSQLContainer>(imageName)
-
     companion object {
 
         private const val BUENOS_AIRES_LATITUDE = -34.6037
@@ -395,7 +392,7 @@ class MatchmakingLargeQueuePostgresIntegrationTest {
 
         @Container
         @JvmStatic
-        private val postgres = KPostgreSQLContainer("postgres:16-alpine")
+        private val postgres = PostgreSQLContainer("postgres:16-alpine")
 
         @JvmStatic
         @DynamicPropertySource
