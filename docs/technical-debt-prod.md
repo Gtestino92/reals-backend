@@ -279,10 +279,9 @@ open in this section.
   `development` at `47fb859`, "postgres message-read baseline uses bounded
   pages and stable cursor ordering" asserts latest migration version `46`
   while `V52` ships, so it fails deterministically before its pagination
-  assertions (CI does not run PostgreSQL classes). Fixed on the B2 branch: it
+  assertions (CI does not run PostgreSQL classes). PR #249 fixed this test. It
   now checks that V30 applied, that no migration failed and that the V30 index
-  is valid on `chat_messages (chat_session_id, sent_at, id)`. It stays broken
-  on `development` until that branch merges.
+  is valid on `chat_messages (chat_session_id, sent_at, id)`.
 - **PostgreSQL classes that share a cached Spring context.** Confirmed in
   December 2026 on `origin/development` (`83592d7`, Testcontainers 1.21.3) and
   unchanged after the Testcontainers 2 migration: running
@@ -362,8 +361,8 @@ open in this section.
 
 ### SQL query-count and performance investigation (B2)
 
-Branch `feature/backend-b2-performance` from `development` at `47fb859`; not
-merged or deployed. All counts come from a disposable local PostgreSQL 16
+PR #249 merged the B2 implementation into `development` through commit
+`3bf8011b43ce84d013199ac53d875e040f0ddf78`. Hosted validation remains open. All counts come from a disposable local PostgreSQL 16
 container and use these terms:
 
 - **JDBC statements**: SQL statements the application sends (measured).
@@ -618,7 +617,7 @@ deploying a B2 revision, each at least 30 minutes, at similar traffic:
 
 ### Shared social contacts and contact-based exclusions
 
-**Status:** Provider-independent shared contacts are implemented in the backend behind disabled defaults. Web implements three client sources behind default-off provider flags: Google Contacts (People API), the browser Contact Picker and local vCard import (see reals-web `docs/deployment.md#shared-contact-providers`). Remaining: iOS validation of the Web sources (P3.15 iOS vCard/Contact Picker integration is deferred), native Android contact integration, contact-based exclusions, phone ownership verification and the production release gates below.
+**Status:** Provider-independent shared contacts are implemented in the backend behind disabled defaults. Web implements three client sources behind default-off provider flags: Google Contacts (People API), the browser Contact Picker and local vCard import (see reals-web `docs/deployment.md#shared-contact-providers`). Remaining: iOS validation of the Web sources (P3.15 iOS vCard/Contact Picker integration is deferred), native Android contact integration and the production release gates below.
 
 **Product goals**
 
@@ -640,17 +639,21 @@ deploying a B2 revision, each at least 30 minutes, at similar traffic:
 
 #### Contact-based matchmaking exclusions
 
-Treat this as an independent feature sharing the contact normalization infrastructure.
+**CONTACT-EXCLUSION-01 is DEFERRED by product decision (2026-12-12).** Implementation is outside the current feature cycle. Reconsider once phone-verification adoption, provider coverage and product maturity justify it. The intended feature shares contact normalization infrastructure.
 
 - Allow users to exclude selected contacts or manually entered phone numbers from future matchmaking.
 - Do not require general contact sharing to enable exclusions.
 - Apply exclusions bidirectionally as a hard eligibility constraint when a verified phone-number association exists.
 - Keep exclusion lists private and independently manageable.
-- Define behavior for number changes, recycled numbers, existing interactions and exclusion removal.
+- Product decisions remain open on number changes and recycling, handling existing interactions, and how users review, edit or remove exclusions.
 - Do not conflate contact-based exclusions with existing irreversible user-pair safety blocks.
-- Verified phone-number association is a prerequisite for reliable phone-based account exclusion. Phone ownership verification is future work: the backend stores no account phone number today (only HMAC digests of selected contacts). It needs its own design for the verification provider, re-verification on number change or recycling, privacy and retention.
+- Exclusions cannot guarantee avoidance of people without a matching verified phone association.
 - Never expose whether an excluded number belongs to a registered Reals account.
-- Subtract numbers on either independent exclusion list from overlap and safely terminate existing non-finalized interactions without disclosing private reasons.
+- Subtract numbers on either independent exclusion list from overlap. Preserve the privacy of exclusion reasons in any future handling of existing interactions.
+
+#### Phone verification roadmap
+
+Phone ownership verification is implemented behind DEV-only safeguards. Telegram is the next provider to investigate. Technical validation and implementation are pending. Firebase production activation remains blocked on the [phone verification production requirements](phone-verification.md), including auxiliary-account safeguards, test-number cleanup, real-SMS delivery and abuse controls, privacy review and production-like QA.
 
 #### Cross-platform import strategy
 
