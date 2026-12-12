@@ -283,6 +283,23 @@ open in this section.
   now checks that V30 applied, that no migration failed and that the V30 index
   is valid on `chat_messages (chat_session_id, sent_at, id)`. It stays broken
   on `development` until that branch merges.
+- **PostgreSQL classes that share a cached Spring context.** Confirmed in
+  December 2026 on `origin/development` (`83592d7`, Testcontainers 1.21.3) and
+  unchanged after the Testcontainers 2 migration: running
+  `AdminMfaPostgresIT`, `PermanentBanUniquenessPostgresIT`,
+  `PhoneVerificationPostgresIT` and `ProductionReadinessPostgresIT` in one Maven
+  invocation fails all six `ProductionReadinessPostgresIT` tests with
+  "Connection refused" to an earlier class's container port. `PostgresITBase`
+  stops its per-class container after each class, while Spring reuses a cached
+  context whose datasource points at the stopped container. Each class passes
+  when run alone. Fix by sharing one container per JVM (a singleton container
+  started once) or by marking the context dirty after each class; until then,
+  run `PostgresITBase` subclasses that share a context configuration in
+  separate invocations. The same investigation found
+  `MatchmakingLargeQueuePostgresIntegrationTest` failing deterministically
+  ("missing table active_engagement_locks") because the H2-oriented
+  `defer-datasource-initialization=true` test default ran schema validation
+  before Flyway; fixed on `chore/dependency-management-ci-reliability`.
 
 ## P2 - scale/operational hardening triggered by evidence
 

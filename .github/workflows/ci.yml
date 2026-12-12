@@ -13,9 +13,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request supersedes its older run. Push runs on development and master get
+# one group per commit and are never cancelled or replaced: Railway's "Wait for CI" ignores a
+# cancelled run when another workflow on the same commit succeeded, so a cancelled push run would
+# let that revision deploy without passing CI (docs/dev-deployment.md#deployment-gate).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -29,6 +33,9 @@ jobs:
       - name: Check Bruno request variables
         run: python scripts/check_bruno_request_vars.py
 
+      - name: Check Java 21 baseline
+        run: python scripts/check_java_baseline.py
+
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
@@ -38,6 +45,26 @@ jobs:
 
       - name: Make Maven wrapper executable
         run: chmod +x ./mvnw
+
+      - name: Install Maven Wrapper distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Retries only the Maven distribution download, which has failed transiently against
+          # Maven Central. Compilation and test failures below are never retried.
+          for attempt in 1 2 3; do
+            if ./mvnw -B --version; then
+              exit 0
+            fi
+            if [[ "$attempt" -lt 3 ]]; then
+              echo "Maven Wrapper bootstrap failed (attempt ${attempt}/3); retrying in $((attempt * 15))s." >&2
+              sleep "$((attempt * 15))"
+            fi
+          done
+
+          echo "Maven Wrapper distribution could not be installed after 3 attempts." >&2
+          exit 1
 
       - name: Run tests
         run: ./mvnw test
@@ -123,6 +150,20 @@ jobs:
           cache-from: type=gha,scope=reals-backend
           cache-to: type=gha,scope=reals-backend,mode=max
 
+      - name: Verify runtime Java baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          JAVA_VERSION_OUTPUT="$(docker run --rm --entrypoint java reals-backend:ci -version 2>&1)"
+          echo "$JAVA_VERSION_OUTPUT"
+          JAVA_MAJOR="$(echo "$JAVA_VERSION_OUTPUT" | sed -nE '1s/^[^"]*"([0-9]+).*/\1/p')"
+
+          if [[ "$JAVA_MAJOR" != "21" ]]; then
+            echo "Runtime image uses Java ${JAVA_MAJOR:-unknown}; the supported baseline is Java 21." >&2
+            exit 1
+          fi
+
       - name: Scan backend image for critical vulnerabilities
         id: trivy_dev
         if: github.ref_name != 'master' && github.base_ref != 'master'
@@ -178,6 +219,7 @@ jobs:
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Push validated image
+        id: push_image
         if: github.event_name == 'push'
         shell: bash
         env:
@@ -189,23 +231,33 @@ jobs:
 
           VALIDATED_IMAGE_ID="$(docker image inspect --format '{{ .Id }}' reals-backend:ci)"
 
-          for tag in "${IMAGE}:${BRANCH_TAG}" "${IMAGE}:sha-${SHORT_SHA}"; do
-            TAG_IMAGE_ID="$(docker image inspect --format '{{ .Id }}' "$tag")"
-            if [[ "$TAG_IMAGE_ID" != "$VALIDATED_IMAGE_ID" ]]; then
+          push_tag() {
+            local tag="$1"
+            local tag_image_id
+            tag_image_id="$(docker image inspect --format '{{ .Id }}' "$tag")"
+            if [[ "$tag_image_id" != "$VALIDATED_IMAGE_ID" ]]; then
               echo "Refusing to push ${tag}: tag does not reference the scanned local image." >&2
               exit 1
             fi
             docker push "$tag"
-          done
+          }
 
-          if [[ "$GITHUB_REF_NAME" == "master" ]]; then
-            LATEST_IMAGE_ID="$(docker image inspect --format '{{ .Id }}' "${IMAGE}:latest")"
-            if [[ "$LATEST_IMAGE_ID" != "$VALIDATED_IMAGE_ID" ]]; then
-              echo "Refusing to push ${IMAGE}:latest: tag does not reference the scanned local image." >&2
-              exit 1
-            fi
-            docker push "${IMAGE}:latest"
+          push_tag "${IMAGE}:sha-${SHORT_SHA}"
+
+          # Push runs are not cancelled, so an older run can finish after a newer one. Move the
+          # branch (and master's latest) tag only while this commit is still the branch head.
+          BRANCH_HEAD="$(git ls-remote origin "refs/heads/${GITHUB_REF_NAME}" | cut -f1 || true)"
+          if [[ "$BRANCH_HEAD" != "$GITHUB_SHA" ]]; then
+            echo "::notice::${GITHUB_REF_NAME} head is ${BRANCH_HEAD:-unknown}, not ${GITHUB_SHA}; published only ${IMAGE}:sha-${SHORT_SHA}."
+            echo "moving_tags=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          push_tag "${IMAGE}:${BRANCH_TAG}"
+          if [[ "$GITHUB_REF_NAME" == "master" ]]; then
+            push_tag "${IMAGE}:latest"
+          fi
+          echo "moving_tags=true" >> "$GITHUB_OUTPUT"
 
       - name: Verify pushed tag digests
         if: github.event_name == 'push'
@@ -214,6 +266,7 @@ jobs:
           IMAGE: ${{ steps.image_meta.outputs.image }}
           BRANCH_TAG: ${{ steps.image_meta.outputs.branch_tag }}
           SHORT_SHA: ${{ steps.image_meta.outputs.short_sha }}
+          MOVING_TAGS: ${{ steps.push_image.outputs.moving_tags }}
         run: |
           set -euo pipefail
 
@@ -221,19 +274,26 @@ jobs:
             docker buildx imagetools inspect "$1" | awk '/^Digest:/ { print $2; exit }'
           }
 
-          branch_digest="$(digest_for "${IMAGE}:${BRANCH_TAG}")"
           sha_digest="$(digest_for "${IMAGE}:sha-${SHORT_SHA}")"
 
-          if [[ "$branch_digest" != "$sha_digest" ]]; then
-            echo "Published branch and immutable SHA tags resolved to different digests." >&2
+          if [[ -z "$sha_digest" ]]; then
+            echo "Published immutable SHA tag has no digest." >&2
             exit 1
           fi
 
-          if [[ "$GITHUB_REF_NAME" == "master" ]]; then
-            latest_digest="$(digest_for "${IMAGE}:latest")"
-            if [[ "$latest_digest" != "$sha_digest" ]]; then
-              echo "Published latest and immutable SHA tags resolved to different digests." >&2
+          if [[ "$MOVING_TAGS" == "true" ]]; then
+            branch_digest="$(digest_for "${IMAGE}:${BRANCH_TAG}")"
+            if [[ "$branch_digest" != "$sha_digest" ]]; then
+              echo "Published branch and immutable SHA tags resolved to different digests." >&2
               exit 1
+            fi
+
+            if [[ "$GITHUB_REF_NAME" == "master" ]]; then
+              latest_digest="$(digest_for "${IMAGE}:latest")"
+              if [[ "$latest_digest" != "$sha_digest" ]]; then
+                echo "Published latest and immutable SHA tags resolved to different digests." >&2
+                exit 1
+              fi
             fi
           fi
 
@@ -242,9 +302,11 @@ jobs:
             echo
             echo "| Tag | Digest |"
             echo "| --- | --- |"
-            echo "| ${IMAGE}:${BRANCH_TAG} | ${branch_digest} |"
+            if [[ "$MOVING_TAGS" == "true" ]]; then
+              echo "| ${IMAGE}:${BRANCH_TAG} | ${branch_digest} |"
+            fi
             echo "| ${IMAGE}:sha-${SHORT_SHA} | ${sha_digest} |"
-            if [[ "$GITHUB_REF_NAME" == "master" ]]; then
+            if [[ "$MOVING_TAGS" == "true" && "$GITHUB_REF_NAME" == "master" ]]; then
               echo "| ${IMAGE}:latest | ${latest_digest} |"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -6,9 +6,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
-import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
 import java.util.UUID
 
 @Testcontainers(disabledWithoutDocker = true)
@@ -167,12 +167,9 @@ class MatchmakingCandidateQueryIndexesMigrationTest {
         return "$this$separator$name=$value"
     }
 
-    private class KPostgreSQLContainer(imageName: String) :
-        PostgreSQLContainer<KPostgreSQLContainer>(imageName)
-
     companion object {
         @Container
         @JvmStatic
-        private val postgres = KPostgreSQLContainer("postgres:16-alpine")
+        private val postgres = PostgreSQLContainer("postgres:16-alpine")
     }
 }

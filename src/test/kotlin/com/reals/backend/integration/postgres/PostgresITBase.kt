@@ -8,9 +8,9 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
-import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
 
 @SpringBootTest(
     properties = [
@@ -68,12 +68,9 @@ abstract class PostgresITBase : BaseIT() {
     }
 
     companion object {
-        private class KPostgreSQLContainer(imageName: String) :
-            PostgreSQLContainer<KPostgreSQLContainer>(imageName)
-
         @Container
         @JvmStatic
-        private val postgres = KPostgreSQLContainer("postgres:16-alpine")
+        private val postgres = PostgreSQLContainer("postgres:16-alpine")
 
         @JvmStatic
         @DynamicPropertySource

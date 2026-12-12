@@ -77,16 +77,17 @@ Unverified (Railway service settings):
 - Whether Railway builds the root `Dockerfile` from the GitHub source or
   deploys a GHCR image. *Inferred:* the deployment reports a source branch and
   SHA, which suggests a source build from `development`.
-- Whether deploys trigger automatically on every push to `development`, wait
-  for CI, or are started manually; watch paths; healthcheck path; restart
-  policy; replica count; region; CPU and memory limits.
+- Watch paths, healthcheck path, restart policy, replica count, region, CPU
+  and memory limits. The deploy trigger and CI gate are described in
+  [Deployment gate](#deployment-gate).
 - Whether `/actuator/info` on Railway reports the real revision. A source build
   without the build argument would report `unknown`. Use the Railway deployment
   record as the revision evidence in that case.
 
 Release procedure:
 
-1. Merge the reviewed change into `development` and wait for `CI` to pass.
+1. Merge the reviewed change into `development` and wait for `CI` to pass
+   (see [Deployment gate](#deployment-gate)).
 2. Confirm in Railway that the DEV deployment for the expected `development`
    SHA reaches `SUCCESS`.
 3. Run the [runtime checks](#runtime-checks).
@@ -97,6 +98,87 @@ migrations are forward-only and run at startup. If the failed revision applied
 an incompatible migration, an application rollback can also require a database
 restore or a forward fix. The Aiven backup and point-in-time-recovery settings
 are unverified; confirm them before relying on a restore.
+
+## Deployment gate
+
+Evidence from GitHub deployment and check-suite records (December 2026):
+
+- *Confirmed:* Railway creates a `reals-backend / dev` GitHub deployment for every
+  push to `development`. It marked deployments `failure` (skipped) when the `CI`
+  run or the CodeQL run on that commit failed.
+- *Inferred:* Railway's "Wait for CI" is enabled. Railway documents that it waits for
+  every GitHub Actions check suite on the commit, skips the deployment when any
+  workflow fails, ignores a cancelled workflow when another workflow on the commit
+  succeeded, ignores checks from other GitHub Apps and gives up after two hours. The
+  documentation describes no way to select individual workflows.
+
+Every GitHub Actions run on the deployed commit therefore takes part in the gate:
+
+| Run on the commit | Source | Effect |
+| --- | --- | --- |
+| `CI` (build and test, Docker validation with Trivy, dependency review) | `.github/workflows/ci.yml` | The intended gate. |
+| `Push on development` (CodeQL) | Repository CodeQL default setup | Fails the gate when its autobuild fails. |
+| `<ecosystem> in /. - Update #...` | Dependabot version-update jobs (`dynamic` event) | Delays the gate while running; a failed job skips the deployment. |
+| `kilo-code-bot` check suite | Third-party GitHub App | Ignored by Railway. |
+
+The blockage after the B2 merge (`3bf8011`, PR #249): `CI` passed at 19:57-20:02
+UTC, but the merge added `.github/dependabot.yml`, and two Maven version-update jobs
+started on the same commit and ran until 20:12-20:13. The deployment stayed waiting
+until runs `48863601155` (cancelled) and `48863608472` (completed) finished, then
+succeeded at 20:16. Dependabot runs on the current `development` head on schedule,
+after its configuration changes (*inferred* from the B2 merge) and after pushes while
+its pull requests are open (observed on `89418ad`).
+
+A second confirmed gap: `CI` used `cancel-in-progress` for pushes too. During the
+merges of December 12 (`7f174a2`, `b932aa4`, `4654e31`), each newer push cancelled the
+previous `CI` run, CodeQL succeeded, and Railway deployed those revisions although
+their `CI` never finished. Separately, `89418ad` (CI) and `97ffee7` (CodeQL autobuild)
+failed downloading the Maven distribution from Maven Central, and both deployments were
+skipped.
+
+Repository-side mitigations (`.github/workflows/ci.yml`, `.github/dependabot.yml`):
+
+- Push runs on `development` and `master` use one concurrency group per commit and are
+  never cancelled, so every deployed revision has a completed `CI` run. Pull request
+  runs still supersede each other. The branch image tags (`development`, `master`,
+  `latest`) move only while the commit is still the branch head; the immutable
+  `sha-<short-sha>` tag is always published.
+- The Maven Wrapper distribution download is retried up to three times. Build, test,
+  Docker and security steps are never retried.
+- Dependabot runs early on Monday (06:00 UTC) with a 7-day cooldown and smaller groups.
+
+Not repository-controlled:
+
+- A Dependabot run that starts on a newly merged commit still delays its deployment (a
+  Maven run took about 15 minutes), and a failed Dependabot job skips it. Expect one
+  right after merging a change to `.github/dependabot.yml` or to a manifest with open
+  Dependabot pull requests. Because `CI` succeeded on such a commit, cancelling the
+  Dependabot run releases the deployment without bypassing `CI`; the next scheduled run
+  retries the update.
+- The CodeQL default setup autobuild cannot be given retries from this repository and
+  builds with JDK 25.
+- A transient Docker Hub registry timeout during the image build (seen once on PR #252)
+  fails `Validate Docker image`; rerun the failed job.
+
+Operator options if Dependabot or CodeQL coupling becomes a recurring problem (all are
+hosted-setting changes, none is applied):
+
+1. *Keep "Wait for CI" (current).* Cancel Dependabot runs that hold a deployment after
+   `CI` succeeded, and rerun failed jobs that are transient.
+2. *Deploy from a CI-gated workflow.* Disable Railway autodeploy for the DEV service and
+   add a `workflow_run` workflow that runs only when `CI` completes with `success` on a
+   `development` push and deploys that exact SHA with the Railway CLI. This needs a
+   project-scoped Railway token stored as a GitHub Environment secret with required
+   reviewers as appropriate, and it makes GitHub Actions the deployment trigger, so the
+   token's scope and rotation must be owned.
+3. *Deploy the validated image.* Point the Railway service at the immutable
+   `ghcr.io/gtestino92/reals-backend:sha-<short-sha>` image published after the Trivy
+   scan. Whether Railway can track a new tag automatically is unverified; this usually
+   requires option 2 to select the tag.
+4. *CodeQL advanced setup.* Replacing the default setup with a workflow that installs
+   JDK 21 and runs the Maven Wrapper (with the same bootstrap retry) removes the JDK 25
+   build and the unretried download. Switching requires disabling the default setup in
+   repository settings.
 
 ## Runtime configuration
 

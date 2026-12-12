@@ -21,6 +21,14 @@ migrations, validate the JPA schema with `ddl-auto=validate`, and fail when
 the explicitly requested PostgreSQL environment cannot run. The PostgreSQL
 suite is targeted rather than exhaustive.
 
+Testcontainers 2.x is used (version property `testcontainers.version`, aligned with
+Spring Boot's managed version). Its modules are prefixed: `testcontainers-postgresql`
+and `testcontainers-junit-jupiter`. Use the non-generic
+`org.testcontainers.postgresql.PostgreSQLContainer`; the 1.x-style generic
+`org.testcontainers.containers.PostgreSQLContainer<SELF>` is deprecated, so the
+former `KPostgreSQLContainer` Kotlin self-type subclass is no longer needed.
+`@Testcontainers`, `@Container`, `GenericContainer` and `Wait` keep their packages.
+
 Structure:
 
 - `integration/support`: shared fixtures and base classes. `BaseIT` is the common service-level base; `ControllerIT` adds `MockMvc` and HTTP authentication helpers.
@@ -246,8 +254,9 @@ that counts JDBC statements and explicit transactions that executed at least
 one statement; autocommit statements count only as statements. Estimated server
 statements add two per explicit transaction. Pool
 validation, token verification and HTTP serialization are outside the counts.
-On Docker Desktop, add `'-Dapi.version=1.44'` if Testcontainers reports that
-client API 1.32 is too old.
+Testcontainers 2.0.5 negotiates the Docker API with Docker Engine 29 (verified on Docker
+Desktop, API 1.52); the former `'-Dapi.version=1.44'` override is no longer needed. Keep
+it only when running an older branch that still uses Testcontainers 1.x.
 
 The full regression suite runs in CI: GitHub Actions runs `./mvnw test` on
 pull requests and pushes to `master` or `development`. Surefire excludes the
@@ -258,9 +267,12 @@ locally with Docker when a change touches PostgreSQL-specific behavior.
 
 Pull requests to `development` or `master` run:
 
-- Maven tests.
+- Java 21 baseline check (`scripts/check_java_baseline.py`) and the Bruno variable check.
+- Maven tests. The Maven Wrapper distribution download alone is retried up to three
+  times; compilation and test failures are not retried.
 - Docker Compose config validation.
-- Backend Docker image build validation without publishing.
+- Backend Docker image build validation without publishing, plus `java -version`
+  inside the built image (must report Java 21).
 - Trivy image scan. Pull requests and pushes for `development` fail on fixed
   `CRITICAL` vulnerabilities. Pull requests and pushes for `master` fail on
   fixed `HIGH` or `CRITICAL` vulnerabilities. The scan table is also published
@@ -270,7 +282,11 @@ Pull requests to `development` or `master` run:
 
 Pushes to `development` or `master` run the same validation and then publish
 the same Docker image that was validated and scanned to GHCR. Image publishing
-does not run for pull requests.
+does not run for pull requests. Push runs are never cancelled by later pushes, so
+each pushed commit gets a complete result; the moving branch tag is updated only
+while the commit is still the branch head
+([deployment gate](dev-deployment.md#deployment-gate)). A newer push to a pull request
+cancels its older run.
 
 ## Smoke Checks
 
@@ -314,7 +330,7 @@ same-UID replay across origins, both quotas, rollback, legacy linking,
 reactivation, HTTP spoofed forwarding headers, and bounded cleanup. Pure policy
 tests use fixed instants immediately before, at and after both deadlines.
 On Windows Docker Desktop, point process-local `DOCKER_HOST` at the endpoint
-returned by `docker context inspect`; older docker-java clients may also need
+returned by `docker context inspect`; Testcontainers 1.x branches may also need
 `-Dapi.version=1.44` against recent engines. This is a local test-process override,
 not a production/container configuration change. Do not substitute H2 for these
 PostgreSQL transactional and timestamp checks.

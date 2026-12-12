@@ -3,6 +3,8 @@ package com.reals.backend.config.security.appcheck
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.JWSObject
+import com.nimbusds.jose.Payload
 import com.nimbusds.jose.crypto.RSASSASigner
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
@@ -88,6 +90,41 @@ class NimbusFirebaseAppCheckVerifierTest {
     }
 
     @Test
+    fun `missing audience is invalid`() {
+        val result = verifier().verify(tokenWithAudienceClaim(audience = null))
+
+        assertEquals(FirebaseAppCheckVerificationResult.Invalid, result)
+    }
+
+    @Test
+    fun `empty audience is invalid`() {
+        val result = verifier().verify(tokenWithAudienceClaim(audience = emptyList()))
+
+        assertEquals(FirebaseAppCheckVerificationResult.Invalid, result)
+    }
+
+    @Test
+    fun `audience list without expected audience is invalid`() {
+        val result = verifier().verify(
+            tokenWithAudienceClaim(audience = listOf("projects/wrong", "projects/other"))
+        )
+
+        assertEquals(FirebaseAppCheckVerificationResult.Invalid, result)
+    }
+
+    @Test
+    fun `audience list containing expected audience is valid`() {
+        val result = verifier().verify(
+            tokenWithAudienceClaim(audience = listOf("projects/$projectNumber", "projects/reals-test"))
+        )
+
+        assertEquals(
+            FirebaseAppCheckVerificationResult.Valid(allowedAppId),
+            result
+        )
+    }
+
+    @Test
     fun `blank subject is invalid`() {
         val result = verifier().verify(token(subject = " "))
 
@@ -166,6 +203,30 @@ class NimbusFirebaseAppCheckVerifierTest {
 
         jwt.sign(RSASSASigner(signingKey.private))
         return jwt.serialize()
+    }
+
+    /**
+     * Signs the claims exactly as given, so a missing aud claim and an empty aud array
+     * reach the verifier as written instead of being normalized by the claims builder.
+     */
+    private fun tokenWithAudienceClaim(audience: List<String>?): String {
+        val now = Instant.now()
+        val claims = linkedMapOf<String, Any>(
+            "iss" to "https://firebaseappcheck.googleapis.com/$projectNumber",
+            "sub" to allowedAppId,
+            "exp" to now.plusSeconds(300).epochSecond,
+            "iat" to now.epochSecond
+        )
+        if (audience != null) {
+            claims["aud"] = audience
+        }
+
+        val jws = JWSObject(
+            JWSHeader.Builder(JWSAlgorithm.RS256).type(JOSEObjectType.JWT).build(),
+            Payload(claims)
+        )
+        jws.sign(RSASSASigner(keyPair.private))
+        return jws.serialize()
     }
 
     private fun rsaKeyPair(): KeyPair {

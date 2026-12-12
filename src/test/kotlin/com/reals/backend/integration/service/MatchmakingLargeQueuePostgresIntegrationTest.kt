@@ -18,9 +18,9 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
-import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -385,9 +385,6 @@ class MatchmakingLargeQueuePostgresIntegrationTest {
         val enteredAt: OffsetDateTime
     )
 
-    private class KPostgreSQLContainer(imageName: String) :
-        PostgreSQLContainer<KPostgreSQLContainer>(imageName)
-
     companion object {
 
         private const val BUENOS_AIRES_LATITUDE = -34.6037
@@ -395,7 +392,7 @@ class MatchmakingLargeQueuePostgresIntegrationTest {
 
         @Container
         @JvmStatic
-        private val postgres = KPostgreSQLContainer("postgres:16-alpine")
+        private val postgres = PostgreSQLContainer("postgres:16-alpine")
 
         @JvmStatic
         @DynamicPropertySource
@@ -406,6 +403,9 @@ class MatchmakingLargeQueuePostgresIntegrationTest {
             registry.add("spring.datasource.driver-class-name") { "org.postgresql.Driver" }
             registry.add("spring.jpa.hibernate.ddl-auto") { "validate" }
             registry.add("spring.flyway.enabled") { "true" }
+            // The test profile defers datasource initialization for H2; Flyway must create the
+            // PostgreSQL schema before Hibernate validates it.
+            registry.add("spring.jpa.defer-datasource-initialization") { "false" }
             registry.add("matchmaking.candidate-pair-limit") { "50" }
             registry.add("matchmaking.ranking.mode") { "LEGACY_EARLY_ACCEPT" }
             registry.add("matchmaking.exclude-previous-pairing") { "false" }

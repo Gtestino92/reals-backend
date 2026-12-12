@@ -1,8 +1,20 @@
 # Conservative dependency version updates. Pull requests target development and run the existing
-# CI, Trivy and dependency-review checks; nothing is merged automatically. Minor and patch updates
-# are grouped weekly per ecosystem; major upgrades are never grouped and arrive as individual pull
-# requests for review. Security alerts and Dependabot security updates are repository settings,
-# not controlled by this file.
+# CI, Trivy and dependency-review checks; nothing is merged automatically. Policy, deferred
+# upgrades and the procedure for failing pull requests: docs/configuration.md#dependency-updates.
+#
+# - High-impact Maven families (Spring Boot, Kotlin, Firebase Admin, Testcontainers, Maven build
+#   tooling) each get their own grouped pull request so a failure is isolated to one family.
+#   Groups are matched in order and a dependency joins the first group it matches.
+# - Remaining Maven libraries share one minor/patch group; their majors arrive individually.
+# - Java 21 is the supported baseline. JDK major changes are planned migrations, so major
+#   eclipse-temurin updates are ignored here and scripts/check_java_baseline.py fails CI if a
+#   Dockerfile, pom.xml or workflow change leaves Java 21 by any other route.
+# - The cooldown waits for new releases to settle. It applies to version updates only.
+# - This file configures version updates only. Dependabot alerts, Dependabot security updates, the
+#   dependency graph and CodeQL are repository settings; this file neither enables nor changes them.
+# - Every Dependabot run on development is a GitHub Actions check suite on the current head commit,
+#   which Railway's "Wait for CI" also waits for. Runs are scheduled early on Monday (UTC) to avoid
+#   working-hours merges; see docs/dev-deployment.md#deployment-gate.
 version: 2
 updates:
   - package-ecosystem: maven
@@ -11,12 +23,48 @@ updates:
     schedule:
       interval: weekly
       day: monday
-    open-pull-requests-limit: 5
+      time: "06:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 6
     commit-message:
       prefix: deps
     groups:
-      maven-minor-and-patch:
+      spring-boot:
         applies-to: version-updates
+        patterns:
+          - org.springframework.boot:*
+          - org.springframework:*
+          - org.springframework.security:*
+      kotlin:
+        applies-to: version-updates
+        patterns:
+          - org.jetbrains.kotlin:*
+      firebase-admin:
+        applies-to: version-updates
+        patterns:
+          - com.google.firebase:*
+      testcontainers:
+        applies-to: version-updates
+        patterns:
+          - org.testcontainers:*
+      maven-build-tooling:
+        applies-to: version-updates
+        patterns:
+          - org.apache.maven:*
+          - org.apache.maven.plugins:*
+          - org.apache.maven.wrapper:*
+      maven-libraries-minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        exclude-patterns:
+          - org.springframework*
+          - org.jetbrains.kotlin*
+          - com.google.firebase:*
+          - org.testcontainers:*
+          - org.apache.maven*
         update-types:
           - minor
           - patch
@@ -27,6 +75,10 @@ updates:
     schedule:
       interval: weekly
       day: monday
+      time: "06:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: ci
@@ -43,9 +95,19 @@ updates:
     schedule:
       interval: weekly
       day: monday
-    open-pull-requests-limit: 3
+      time: "06:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
     commit-message:
       prefix: deps
+    ignore:
+      # The eclipse-temurin major is the JDK major (Java 21 baseline). Floating 21-jdk/21-jre
+      # tags still receive patched base images on every build.
+      - dependency-name: eclipse-temurin
+        update-types:
+          - version-update:semver-major
     groups:
       docker-minor-and-patch:
         applies-to: version-updates

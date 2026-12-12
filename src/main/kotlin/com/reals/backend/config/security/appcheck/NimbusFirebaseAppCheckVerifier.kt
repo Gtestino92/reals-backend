@@ -57,7 +57,9 @@ class NimbusFirebaseAppCheckVerifier(
             return FirebaseAppCheckVerificationResult.Invalid
         }
 
-        if (properties.expectedAudience() !in jwt.audience) {
+        // A missing or empty aud claim is invalid. getAudience() is nullable, so the
+        // comparison must not dereference it; anything but an exact match fails closed.
+        if (jwt.audience?.contains(properties.expectedAudience()) != true) {
             return FirebaseAppCheckVerificationResult.Invalid
         }
 

@@ -10,7 +10,7 @@ should not preserve completed work as history.
 ### Current behavior and configuration
 
 - `architecture.md`: backend structure, layers and infrastructure boundaries.
-- `configuration.md`: profile and environment variable reference.
+- `configuration.md`: profile and environment variable reference, Java 21 baseline and dependency update policy.
 - `data-retention.md`: account, media and safety-data retention behavior.
 - `admin-auth.md`: administrative Google + TOTP authentication, grants and operator runbook.
 - `phone-verification.md`: optional phone possession verification (DEV-only), security boundary, key rotation, rollout and Web handoff.
