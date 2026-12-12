@@ -93,6 +93,9 @@ class PhoneVerificationError(
         fun numberMismatch() = PhoneVerificationError(
             422, "PHONE_NUMBER_MISMATCH", "Verified phone number does not match the verification attempt"
         )
+        fun alreadyVerified() = PhoneVerificationError(
+            409, "PHONE_NUMBER_ALREADY_VERIFIED", "This phone number is already verified for this account"
+        )
         fun alreadyAssociated() = PhoneVerificationError(
             409, "PHONE_NUMBER_ALREADY_ASSOCIATED", "This phone number cannot be associated with this account"
         )

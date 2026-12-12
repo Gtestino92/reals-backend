@@ -139,8 +139,10 @@ Remaining limitations of sharing one project (no tenant or project isolation):
 
 1. `POST /attempts {phoneNumber}` with primary authentication. The backend checks the
    feature flag, account eligibility under the user-row lock, effective bans, key-version
-   compatibility, supported country, recent authentication when replacing, and the rolling
-   per-account quota. It supersedes any open attempt and creates a new one
+   compatibility, supported country, and recent authentication when replacing. It compares the normalized
+   number's HMAC with the owner's association. A match returns 409 without changing the
+   association, verification time, attempts or daily attempt usage. For a different number,
+   it checks the rolling per-account quota. It supersedes any open attempt and creates a new one
    (`expiresAt = now + attemptTtl`). The response returns the normalized E.164 number to
    pass to Firebase.
 2. Web runs Firebase Phone Auth on a **secondary, in-memory Firebase app/Auth instance**.
@@ -448,6 +450,7 @@ Manual DEV QA checklist (after Web exists):
 | `PHONE_NUMBER_INVALID` | 400 | ask for an international number |
 | `PHONE_NUMBER_UNSUPPORTED_COUNTRY` | 422 | show supported countries |
 | `PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED` | 403 | reauthenticate primary, retry same request (the attempt and a fresh phone token stay usable) |
+| `PHONE_NUMBER_ALREADY_VERIFIED` | 409 | current number is already verified; skip SMS and keep the current association |
 | `PHONE_VERIFICATION_RATE_LIMITED` | 429 | honor `Retry-After` (seconds) |
 | `RATE_LIMIT_EXCEEDED` | 429 | generic bucket; honor `Retry-After` |
 | `PHONE_VERIFICATION_ATTEMPT_NOT_FOUND` / `_EXPIRED` / `_STALE` | 404 / 409 / 409 | discard state, refresh status, start again |

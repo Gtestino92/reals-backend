@@ -164,6 +164,34 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
     }
 
     @Test
+    fun `redundant starts preserve the verified association and pending replacement`() {
+        val user = owner()
+        verify(user, numberA)
+        val original = repository.findAssociation(user)!!
+        clock.advance(Duration.ofMinutes(1))
+        val pending = service.start(user, fresh(), numberB).attemptId
+        Mockito.clearInvocations(verifier)
+
+        assertCode("PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED") { service.start(user, stale(), numberA) }
+        for (number in listOf(numberA, "+54 9 11 2345-6781")) {
+            mvc.perform(
+                post("$BASE/attempts").with(principal(user)).contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"phoneNumber":"$number"}""")
+            ).andExpect(status().isConflict)
+                .andExpect(hasNoStore())
+                .andExpect(jsonPath("$.code").value("PHONE_NUMBER_ALREADY_VERIFIED"))
+                .andExpect(jsonPath("$.message").value("This phone number is already verified for this account"))
+        }
+
+        val current = repository.findAssociation(user)!!
+        assertContentEquals(original.phoneDigest, current.phoneDigest)
+        assertEquals(original.verifiedAt, current.verifiedAt)
+        assertTrue(repository.findAttempt(pending)!!.open)
+        assertEquals(2, countRows("phone_verification_attempts"))
+        Mockito.verifyNoInteractions(verifier)
+    }
+
+    @Test
     fun `duplicate number is rejected after proof without disclosing the owner`() {
         val first = owner()
         verify(first, numberA, subject = "aux-shared")
