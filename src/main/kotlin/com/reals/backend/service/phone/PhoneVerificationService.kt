@@ -75,8 +75,13 @@ class PhoneVerificationService(
             val nowAt = now.atUtc()
             requireNotBanned(userId, nowAt)
             requireCompatibleKeyState(repository.keyStateVersion())
-            if (repository.findAssociation(userId) != null && !recentlyAuthenticated(primary, now)) {
+            val current = repository.findAssociation(userId)
+            if (current != null && !recentlyAuthenticated(primary, now)) {
                 throw PhoneVerificationError.recentAuthenticationRequired()
+            }
+            val digest = numbers.digest(number)
+            if (current != null && digest.contentEquals(current.phoneDigest)) {
+                throw PhoneVerificationError.alreadyVerified()
             }
             val usage = repository.attemptUsageSince(userId, nowAt.minus(QUOTA_WINDOW))
             if (usage.count >= properties.dailyAttempts) {
@@ -88,7 +93,7 @@ class PhoneVerificationService(
             repository.closeOpenAttempts(userId, PhoneAttemptOutcome.SUPERSEDED, nowAt)
             val attemptId = UUID.randomUUID()
             val expiresAt = nowAt.plus(properties.attemptTtl)
-            repository.insertAttempt(attemptId, userId, numbers.digest(number), sharedContacts.keyVersion, nowAt, expiresAt)
+            repository.insertAttempt(attemptId, userId, digest, sharedContacts.keyVersion, nowAt, expiresAt)
             cleanup(nowAt)
             PhoneVerificationAttemptStarted(attemptId, number.e164, number.regionCode, expiresAt, nowAt)
         }!!

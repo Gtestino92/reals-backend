@@ -947,7 +947,9 @@ expires by itself.
 "countryCode": "AR", "expiresAt": instant, "serverTime": instant}`. Pass `phoneNumber`
 unchanged to Firebase `signInWithPhoneNumber`. The attempt is usable while
 `now < expiresAt` (expired at equality). Starting a new attempt supersedes any open one.
-Start never reveals whether a number is registered.
+After recent primary authentication, starting with the account's current normalized number
+returns HTTP 409 without consuming attempt quota, superseding an open attempt or changing
+the association or its verification time. Start never checks another account's ownership.
 
 Completion derives the number from the verified token; it must match the attempt's
 number. The phone token must be fresh: `now < auth_time + 300 s` (default), must not predate
@@ -975,6 +977,7 @@ Errors use `{code, error, message}`; messages never echo numbers or tokens.
 | `PHONE_PROOF_IDENTITY_REJECTED` | 422 | the Firebase account is not phone-only (linked email/password/Google, email set, number changed) or is a Reals primary identity |
 | `PHONE_NUMBER_MISMATCH` | 422 | verified number differs from the attempt's number |
 | `PHONE_PROOF_ALREADY_USED` | 409 | this Firebase sign-in event was already consumed |
+| `PHONE_NUMBER_ALREADY_VERIFIED` | 409 | requested number is already verified for this account (start only) |
 | `PHONE_NUMBER_ALREADY_ASSOCIATED` | 409 | number held by another account (reported only after valid proof; never identifies the account) |
 | `PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED` | 403 | replacing or removing an association needs recent primary authentication |
 | `PHONE_VERIFICATION_RATE_LIMITED` | 429 | rolling per-account attempt quota (default 10 per 24 h); `Retry-After` integer seconds |
