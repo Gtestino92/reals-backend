@@ -1129,3 +1129,83 @@ Startup guardrails (`PhoneVerificationConfiguration`) refuse enabled verificatio
 only in `local-firebase`, `dev` and `prod`. Rotating the shared-contact key requires the
 phone-verification purge in `phone-verification.md#hmac-key-rotation` within the same
 drained maintenance window; until then the feature fails closed.
+
+## Java baseline
+
+Java 21 is the supported baseline for compilation, tests and runtime. A different JDK
+major is a planned migration (Kotlin, Spring Boot, Docker and CI reviewed together), not
+a dependency update.
+
+| Location | Java 21 setting |
+| --- | --- |
+| `pom.xml` | `java.version` and `kotlin.compiler.jvmTarget` are `21`; the enforcer requires `[21,)` |
+| `Dockerfile` | build stage `eclipse-temurin:21-jdk-jammy` with the Maven Wrapper; runtime `eclipse-temurin:21-jre-jammy` |
+| `.github/workflows/ci.yml` | `actions/setup-java` installs Temurin `21` |
+| Local development | JDK 21 with the Maven Wrapper (`./mvnw`, `.\mvnw.cmd`) |
+
+The Docker build runs the repository Maven Wrapper, so Docker, CI and local builds use the
+Maven version in `.mvn/wrapper/maven-wrapper.properties`. The build image has no `unzip`,
+so the wrapper downloads the `.tar.gz` distribution; do not add a `distributionSha256Sum`
+for the `.zip` file.
+
+CI enforces the baseline twice. `scripts/check_java_baseline.py` checks the `pom.xml`
+targets, every Dockerfile `FROM` image and every workflow `java-version`, and accepts
+patch, OS-variant and digest changes inside Java 21. The Docker job then runs
+`java -version` inside the built image. The enforcer lower bound stays open (`[21,)`)
+because the repository-level CodeQL default setup autobuild compiles with the runner's
+JDK 25; the bytecode target remains 21.
+
+## Dependency updates
+
+`.github/dependabot.yml` requests weekly version updates for Maven, GitHub Actions and
+the Dockerfile base images. Pull requests target `development`, wait 7 days after an
+upstream release (cooldown), run early on Monday (06:00 UTC) and are never merged
+automatically.
+
+| Ecosystem | Group | Contents |
+| --- | --- | --- |
+| Maven | `spring-boot` | Spring Boot parent and Spring/Spring Security artifacts, all update types |
+| Maven | `kotlin` | every `org.jetbrains.kotlin` artifact (one shared version) |
+| Maven | `firebase-admin` | Firebase Admin SDK |
+| Maven | `testcontainers` | Testcontainers BOM and modules |
+| Maven | `maven-build-tooling` | Maven Wrapper distribution and Maven plugins |
+| Maven | `maven-libraries-minor-and-patch` | all other libraries, minor and patch only; their majors arrive individually |
+| GitHub Actions | `github-actions-minor-and-patch` | minor and patch; majors individually |
+| Docker | `docker-minor-and-patch` | minor and patch; `eclipse-temurin` majors are ignored (Java baseline) |
+
+Dependabot places a dependency in the first group it matches, so the high-impact
+families are listed before the generic group, which also excludes them explicitly.
+Version properties that only override Spring Boot's managed versions (for example
+`httpcore5.version`) are updated when they are used in a declared dependency; a bare
+BOM override such as the former `tomcat.version` is invisible to Dependabot, so remove
+such pins once Spring Boot manages an equal or newer version.
+
+Version updates and security updates are separate. This file configures version updates
+only. Dependabot alerts were reported as disabled for the repository in December 2026, so
+Dependabot security updates cannot run; enabling them is a repository setting outside this
+file. CI still runs dependency review on pull requests and a Trivy image scan.
+
+### Deferred upgrades
+
+| Update | Retained version | Reason and reconsideration condition |
+| --- | --- | --- |
+| Spring Boot 4.1/4.2 | 4.0.10 | Framework minor upgrade (Spring Framework 7.1, Security 7.2, Hibernate 7.4, Flyway 12, Kotlin 2.4 baseline). Spring Boot 4.0.x OSS support ends 2026-12-31, so migrate in a dedicated change with the full CI suite and the PostgreSQL classes, following the 4.1 and 4.2 release notes. December 2026 probe: Spring Security 7.2 annotates `Jwt.getAudience()` as nullable, which broke compilation in PR #255 (the App Check verifier is now null-safe); with that fix, Spring Boot 4.2.0 and Kotlin 2.4.21 compile and a focused subset of 116 tests passed. PostgreSQL behavior under Flyway 12 and Hibernate 7.4 is unverified. |
+| Kotlin 2.4/2.5 | 2.3.21 | Compiler feature releases. Upgrade together with Spring Boot 4.2, which manages Kotlin 2.4.21, rather than to 2.5.0 alone. |
+| Maven 3.10.x | 3.9.16 | New Maven minor line. Upgrade the wrapper distribution in its own `maven-build-tooling` pull request; Docker follows the wrapper automatically. |
+| Java 25 or later | Java 21 | JDK major migration; see [Java baseline](#java-baseline). |
+
+### Handling a failing Dependabot pull request
+
+1. Read the failed job log. Classify the failure as a compilation, test or dependency
+   resolution error in the update, or as a transient registry or network error.
+2. For a transient error, rerun only the failed jobs. Do not change code to compensate.
+3. For a real incompatibility, check the upstream migration notes. If the fix is small,
+   apply it on a normal work branch with the update, focused tests and the PostgreSQL
+   classes the change touches, and close the Dependabot pull request as superseded.
+   Otherwise close it as deferred, add a row to [Deferred upgrades](#deferred-upgrades),
+   and add a narrow `ignore` entry only if the pull request would otherwise reopen every
+   week without new information.
+4. Never merge an update that changes the JDK major; the Java baseline check rejects it.
+5. Expect a Dependabot run right after a merge that changes `.github/dependabot.yml` or a
+   manifest with open Dependabot pull requests. Railway's "Wait for CI" waits for it; see
+   [DEV deployment gate](dev-deployment.md#deployment-gate).

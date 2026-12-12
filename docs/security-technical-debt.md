@@ -132,18 +132,25 @@ detail is owned by the Web repository's own security register.
   Source update (2026-12): Web has Dependabot, CodeQL and dependency-audit
   workflows. Backend CodeQL relies on GitHub default setup (repository setting,
   not verified here).
-  B2 update (branch `feature/backend-b2-performance`, not merged): backend
-  `.github/dependabot.yml` requests weekly version updates for Maven, GitHub
-  Actions and the Dockerfile base images, targeting `development`, with minor
-  and patch updates grouped per ecosystem, majors as individual pull requests,
-  at most 5 (Docker 3) open pull requests per ecosystem and no automatic
-  merging. A major image update such as a new Temurin Java line arrives as its
-  own pull request and needs a Kotlin/Spring compatibility review. The file
-  covers version updates only. Dependabot alerts, Dependabot security updates,
-  the dependency graph, CodeQL default setup, required status checks for
-  `development`/`master` and the absence of auto-merge rules are repository
-  settings; none is verified here, and the file's presence does not enable
-  them. `docker-compose.yml` images (including MinIO `latest`) are not covered.
+  B2 added `.github/dependabot.yml` (merged in PR #249). MAINT-01 update
+  (December 2026, branch `chore/dependency-management-ci-reliability`): Dependabot
+  PRs #250 and #251 had moved the image to a JDK 27 build stage and a Java 25
+  runtime; the Java 21 baseline is restored and guarded in CI
+  ([configuration](configuration.md#java-baseline)). Maven updates are split into
+  Spring Boot, Kotlin, Firebase Admin, Testcontainers and build-tooling groups plus
+  one generic minor/patch group, with a 7-day cooldown, ignored `eclipse-temurin`
+  majors and no automatic merging
+  ([policy](configuration.md#dependency-updates)). The file covers version updates
+  only. *Confirmed:* the Dependabot alerts API reported "Dependabot alerts are
+  disabled for this repository", so Dependabot security updates cannot run; the
+  repository reports `allow_auto_merge: false`; the dependency graph and CodeQL
+  default setup configuration were not inspected beyond that. Branch protection on `development` requires `Build and
+  test`, `Validate Docker image`, `Dependency review` and `CodeQL`. The CodeQL
+  default setup autobuild compiles with JDK 25 and downloads Maven without retries.
+  `docker-compose.yml` images (including MinIO `latest`) are not covered.
+  Remaining: enable Dependabot alerts and security updates (repository setting),
+  migrate off Spring Boot 4.0.x before its 2026-12-31 OSS end
+  ([deferred upgrades](configuration.md#deferred-upgrades)).
 - Risk: potential vulnerable dependencies or mutable upstream artifacts.
 - Proposal: inventory existing gates across repos, automate updates/scans, review
   digest/SHA pinning, SBOM/provenance and exception/patch ownership.
