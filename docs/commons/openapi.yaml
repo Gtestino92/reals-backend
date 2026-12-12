@@ -509,6 +509,41 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/me/matchmaking-preferences:
+    get:
+      tags: [Me]
+      summary: Read own saved matchmaking preference and feature availability
+      responses:
+        '200':
+          description: Private no-store settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchmakingPreferenceSettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Me]
+      summary: Save own matchmaking preference
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [preferVerifiedPhone]
+              properties:
+                preferVerifiedPhone: { type: boolean }
+      responses:
+        '200':
+          description: Private no-store settings after the update
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchmakingPreferenceSettings' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: VERIFIED_PHONE_PREFERENCE_UNAVAILABLE when enabling an unavailable preference }
   /api/me/notification-preferences:
     get:
       tags: [Me]
@@ -2960,6 +2995,16 @@ components:
           nullable: false
           description: Enables availability notifications. Currently maps to MATCHMAKING_AVAILABLE for Visual Advancement Cap recovery.
           example: true
+    MatchmakingPreferenceSettings:
+      type: object
+      required: [verifiedPhonePreferenceAvailable, preferVerifiedPhone]
+      properties:
+        verifiedPhonePreferenceAvailable:
+          type: boolean
+          description: Probabilistic SHADOW or ACTIVE with phone verification available
+        preferVerifiedPhone:
+          type: boolean
+          description: Saved account preference, default false
     NotificationPreferenceResponse:
       type: object
       required: [activityEnabled, remindersEnabled, availabilityEnabled]

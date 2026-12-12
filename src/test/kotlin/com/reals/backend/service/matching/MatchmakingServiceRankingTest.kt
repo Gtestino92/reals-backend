@@ -47,6 +47,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.ArgumentCaptor
+import com.reals.backend.config.VerifiedPhoneRankingMode
+import com.reals.backend.config.VerifiedPhoneRankingProperties
+import com.reals.backend.repository.MatchmakingPreferenceRepository
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import org.mockito.Mockito
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -657,6 +661,92 @@ class MatchmakingServiceRankingTest {
         }
     }
 
+    @Test
+    fun `phone weighting preserves random draws and complete claim fallback`() {
+        val first = candidate("phone-first", partnerAUserId)
+        val second = candidate("phone-second", partnerBUserId)
+        for (mode in VerifiedPhoneRankingMode.entries) {
+            val config = MatchmakingRankingProperties(mode = MatchmakingRankingMode.PROBABILISTIC_WEIGHTED,
+                verifiedPhone = VerifiedPhoneRankingProperties(mode))
+            val preferences = Mockito.mock(MatchmakingPreferenceRepository::class.java)
+            val benefits = Mockito.mock(PhoneVerificationBenefits::class.java)
+            val ids = listOf(partnerAUserId, partnerBUserId, anchorUserId)
+            Mockito.`when`(benefits.enabled()).thenReturn(true)
+            Mockito.`when`(preferences.optedIn(ids)).thenReturn(setOf(anchorUserId))
+            Mockito.`when`(benefits.verifiedUsers(ids)).thenReturn(setOf(partnerBUserId))
+            val ranking = VerifiedPhoneRanking(config, preferences, benefits, SimpleMeterRegistry())
+            val candidates = FakeCandidateRepository(listOf(first, second))
+            val random = CountingRandomSource(listOf(0.5, 0.5))
+            service(mode = config.mode, candidateRepository = candidates, reliabilityService = reliabilityService(false),
+                randomValues = emptyList(), rankingProperties = config, phoneRanking = ranking,
+                weightedCandidateOrderer = WeightedMatchmakingCandidateOrderer(random)).claimNextCandidatePair()
+            val expected = if (mode == VerifiedPhoneRankingMode.ACTIVE) listOf(second, first) else listOf(first, second)
+            assertEquals(expected.map { it.partnerQueueEntryId }, candidates.claimAttempts)
+            assertEquals(2, random.calls)
+            Mockito.verify(preferences, Mockito.times(if (mode == VerifiedPhoneRankingMode.OFF) 0 else 1)).optedIn(ids)
+        }
+    }
+
+    @Test
+    fun `direction count is symmetric for every pair state`() {
+        // Bit order: A prefers, B prefers, A verified, B verified.
+        val expected = listOf(0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 2)
+        expected.forEachIndexed { mask, count ->
+            fun bit(index: Int) = mask and (1 shl index) != 0
+            assertEquals(count, satisfiedDirections(bit(3), bit(2), bit(1), bit(0)))
+            assertEquals(count, satisfiedDirections(bit(2), bit(3), bit(0), bit(1)))
+        }
+    }
+
+    @Test
+    fun `verified phone configuration validates bonus and legacy mode`() {
+        for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY, -0.01, 1.01)) {
+            kotlin.test.assertFailsWith<IllegalArgumentException> { VerifiedPhoneRankingProperties(relativeBonus = invalid) }
+        }
+        for (valid in listOf(0.0, 0.5, 1.0)) VerifiedPhoneRankingProperties(relativeBonus = valid)
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            MatchmakingRankingProperties(verifiedPhone = VerifiedPhoneRankingProperties(VerifiedPhoneRankingMode.ACTIVE))
+        }
+        MatchmakingRankingProperties(verifiedPhone = VerifiedPhoneRankingProperties(VerifiedPhoneRankingMode.SHADOW))
+    }
+
+    @Test
+    fun `active phone weights compose with reliability affinity and shared contacts at bonus boundaries`() {
+        val candidates = listOf(candidate("mixed-a", partnerAUserId), candidate("mixed-b", partnerBUserId))
+        val ids = listOf(partnerAUserId, partnerBUserId, anchorUserId)
+        val preferences = Mockito.mock(MatchmakingPreferenceRepository::class.java)
+        val benefits = Mockito.mock(PhoneVerificationBenefits::class.java)
+        Mockito.`when`(preferences.optedIn(ids)).thenReturn(ids.toSet())
+        Mockito.`when`(benefits.enabled()).thenReturn(true)
+        Mockito.`when`(benefits.verifiedUsers(ids)).thenReturn(setOf(anchorUserId, partnerAUserId))
+        val contacts = Mockito.mock(MatchContactService::class.java)
+        Mockito.`when`(contacts.rankingWeights(candidates)).thenReturn(mapOf(partnerBUserId to 0.2))
+        fun weights(bonus: Double): List<Double> {
+            val config = MatchmakingRankingProperties(mode = MatchmakingRankingMode.PROBABILISTIC_WEIGHTED,
+                verifiedPhone = VerifiedPhoneRankingProperties(VerifiedPhoneRankingMode.ACTIVE, bonus),
+                social = SocialRankingProperties(mode = SocialRankingMode.ACTIVE),
+                affinity = MatchmakingAffinityRankingProperties(mode = MatchmakingAffinityRankingMode.ACTIVE))
+            val reliability = reliabilityService(true)
+            Mockito.`when`(reliability.effectiveScores(anyUuidCollection(), anyOffsetDateTime()))
+                .thenReturn(mapOf(anchorUserId to 90.0, partnerAUserId to 95.0, partnerBUserId to 100.0))
+            val orderer = Mockito.mock(WeightedMatchmakingCandidateOrderer::class.java)
+            service(mode = config.mode, rankingProperties = config, candidateRepository = FakeCandidateRepository(candidates),
+                reliabilityService = reliability, compatibilityScore = 0.8, randomValues = emptyList(), matchContacts = contacts,
+                phoneRanking = VerifiedPhoneRanking(config, preferences, benefits, SimpleMeterRegistry()),
+                affinityAnswers = listOf(affinityAnswer(anchorUserId, "YES"), affinityAnswer(partnerAUserId, "YES"),
+                    affinityAnswer(partnerBUserId, "NO")), weightedCandidateOrderer = orderer).claimNextCandidatePair()
+            val captured = weightedCandidateListCaptor()
+            Mockito.verify(orderer).order(captureWeightedCandidateList(captured))
+            return captured.value.map { it.logWeight }
+        }
+        val baseline = weights(0.0)
+        for (bonus in listOf(0.5, 1.0)) {
+            val result = weights(bonus)
+            assertEquals(baseline[0] + 2 * kotlin.math.ln1p(bonus), result[0], 1e-6)
+            assertEquals(baseline[1] + kotlin.math.ln1p(bonus), result[1], 1e-6)
+        }
+    }
+
     private fun service(
         mode: MatchmakingRankingMode,
         candidateRepository: FakeCandidateRepository,
@@ -667,6 +757,7 @@ class MatchmakingServiceRankingTest {
         minCompatibilityScore: Double = 0.2,
         candidatePairLimit: Int = 10,
         compatibilityScorer: CompatibilityScorer? = null,
+        phoneRanking: VerifiedPhoneRanking = Mockito.mock(VerifiedPhoneRanking::class.java),
         matchContacts: MatchContactService = Mockito.mock(MatchContactService::class.java),
         rankingProperties: MatchmakingRankingProperties? = null,
         probabilisticWeightPolicy: ProbabilisticMatchmakingWeightPolicy? = null,
@@ -714,6 +805,7 @@ class MatchmakingServiceRankingTest {
         Mockito.`when`(affinityCatalogProvider.getCatalog()).thenReturn(testAffinityCatalog())
 
         return MatchmakingService(
+            verifiedPhoneRanking = phoneRanking,
             matchContacts = matchContacts,
             queueRepository = Mockito.mock(MatchmakingQueueRepository::class.java),
             candidateRepository = candidateRepository,

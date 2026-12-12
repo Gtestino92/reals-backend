@@ -1,5 +1,6 @@
 package com.reals.backend.service.matching
 
+import com.reals.backend.config.VerifiedPhoneRankingMode
 import com.reals.backend.config.SocialRankingMode
 import com.reals.backend.service.contacts.MatchContactService
 import com.reals.backend.config.MatchmakingRankingMode
@@ -49,6 +50,7 @@ class MatchmakingService(
     private val affinityCatalogProvider: AffinityQuestionCatalogProvider,
     private val affinityQuestionPairEvaluator: AffinityQuestionPairEvaluator,
     private val affinityPairAssessmentAggregator: AffinityPairAssessmentAggregator,
+    private val verifiedPhoneRanking: VerifiedPhoneRanking,
     private val matchContacts: MatchContactService,
     private val affinityMetrics: MatchmakingAffinityMetrics,
     private val visualAdvancementCapService: VisualAdvancementCapService,
@@ -451,6 +453,11 @@ class MatchmakingService(
         } else {
             matchContacts.rankingWeights(assessedCandidates.map { it.candidate })
         }
+        val phoneWeights = if (assessedCandidates.size > 1 &&
+            rankingProperties.verifiedPhone.mode != VerifiedPhoneRankingMode.OFF) {
+            verifiedPhoneRanking.weights(assessedCandidates.first().candidate.pair.userAId,
+                assessedCandidates.map { it.candidate.pair.userBId })
+        } else emptyMap()
         val weightedCandidates =
             assessedCandidates.map { assessed ->
                 val logWeight = if (affinityMode == MatchmakingAffinityRankingMode.ACTIVE) {
@@ -460,7 +467,8 @@ class MatchmakingService(
                 }
                 WeightedMatchmakingPartnerCandidate(
                     candidate = assessed.candidate,
-                    logWeight = logWeight + (socialWeights[assessed.candidate.pair.userBId] ?: 0.0),
+                    logWeight = logWeight + (socialWeights[assessed.candidate.pair.userBId] ?: 0.0) +
+                        (phoneWeights[assessed.candidate.pair.userBId] ?: 0.0),
                     order = assessed.order
                 )
             }

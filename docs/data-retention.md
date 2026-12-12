@@ -144,3 +144,9 @@ outcome) are removed by bounded cleanup once older than 24 hours and at finaliza
 completion; idle periods can extend physical retention. No plaintext number, OTP, token
 or Firebase UID is stored. Auxiliary Firebase phone accounts and SMS logs are retained
 by Google outside Reals' deletion flow; see `phone-verification.md#9-provider-data-processing-and-privacy-notice`.
+
+## Account matchmaking preferences
+
+`user_matchmaking_preferences` stores the account ID and saved boolean. Requesting deletion retains
+the row through recovery. Reactivation restores access, and finalization removes the row under the
+account lock. Physical account deletion also cascades. Ranking reads current values per window.

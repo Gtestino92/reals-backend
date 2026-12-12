@@ -5,8 +5,8 @@ to start with it enabled. Web (PHONE-01-W) and Android are not implemented.
 
 Phone verification proves that the owner of a Reals account could complete a phone
 possession challenge for one number. It is **not** an authentication method, identity
-verification, KYC or biometric check, and it does not affect matchmaking eligibility or
-ranking.
+verification, KYC or biometric check, and remains optional throughout matchmaking. A valid association can satisfy another participant's
+private verified-phone preference during probabilistic ranking. Badge and capacity settings are independent.
 
 Canonical contract: `commons/api.md#phone-number-verification` and `commons/openapi.yaml`.
 Configuration: `configuration.md#phone-verification`.

@@ -10,6 +10,7 @@ import com.reals.backend.domain.UserStatus
 import com.reals.backend.config.security.authentication.FirebaseSignInProvider
 import com.reals.backend.repository.AccountAccessState
 import com.reals.backend.repository.AccountAccessStateRepository
+import com.reals.backend.repository.MatchmakingPreferenceRepository
 import com.reals.backend.repository.ProfileRepository
 import com.reals.backend.repository.UserNotificationPreferenceRepository
 import com.reals.backend.repository.UserRepository
@@ -41,6 +42,7 @@ class UserService(
     private val firebaseExternalAccountService: FirebaseExternalAccountService,
     private val auditEventService: AuditEventService,
     private val homeStateInvalidationService: HomeStateInvalidationService,
+    private val matchmakingPreferences: MatchmakingPreferenceRepository,
     private val userNotificationPreferenceRepository: UserNotificationPreferenceRepository,
     private val accountProvisioningLimiter: AccountProvisioningLimiter,
     private val adminGrantRevocationService: AdminGrantRevocationService,
@@ -387,6 +389,7 @@ class UserService(
         user.firebaseUid = null
         user.deletionFinalizesAt = null
         user.updatedAt = now
+        matchmakingPreferences.deleteByUserId(userId)
         userNotificationPreferenceRepository.deleteByUserId(userId)
         userRepository.save(user)
         auditEventService.record(

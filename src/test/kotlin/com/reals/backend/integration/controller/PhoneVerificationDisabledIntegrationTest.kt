@@ -67,6 +67,29 @@ class PhoneVerificationDisabledIntegrationTest : ControllerIT() {
         assertNotNull(phoneVerifications.findAssociation(owner))
     }
 
+    @Test
+    fun `disabled ranking preserves saved state until strict owner opt out`() {
+        val owner = userService.createUser("ranking-disabled@example.invalid").id
+        userRepository.flush()
+        jdbc.update("insert into user_matchmaking_preferences values (?, true)", owner)
+        val path = "/api/me/matchmaking-preferences"
+        fun update(body: String) = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+            .with(authenticatedAs(owner)).contentType(MediaType.APPLICATION_JSON).content(body))
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized)
+        for (body in listOf("{}", "null", "{", """{"preferVerifiedPhone":null}""", """{"preferVerifiedPhone":"false"}""",
+            """{"preferVerifiedPhone":0}""", """{"preferVerifiedPhone":false,"other":true}""",
+            """{"preferVerifiedPhone":true,"preferVerifiedPhone":false}""", """{"preferVerifiedPhone":false} {}""")) {
+            update(body).andExpect(status().isBadRequest)
+        }
+        update("""{"preferVerifiedPhone":true}""").andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("VERIFIED_PHONE_PREFERENCE_UNAVAILABLE"))
+        mockMvc.perform(get(path).with(authenticatedAs(owner))).andExpect(hasNoStore())
+            .andExpect(jsonPath("$.verifiedPhonePreferenceAvailable").value(false))
+            .andExpect(jsonPath("$.preferVerifiedPhone").value(true))
+        update("""{"preferVerifiedPhone":false}""").andExpect(status().isOk)
+            .andExpect(jsonPath("$.preferVerifiedPhone").value(false))
+    }
+
     private companion object {
         const val BASE = "/api/me/phone-verification"
     }

@@ -234,6 +234,8 @@ class PhoneVerificationService(
         if (storedVersion != null && storedVersion != sharedContacts.keyVersion) throw PhoneVerificationError.unavailable()
     }
 
+    fun available() = properties.enabled && featureAvailable(repository.keyStateVersion())
+
     private fun featureAvailable(storedVersion: Int?): Boolean =
         properties.enabled && verifiers.ifAvailable != null && (storedVersion == null || storedVersion == sharedContacts.keyVersion)
 
