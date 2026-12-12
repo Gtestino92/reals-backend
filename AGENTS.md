@@ -36,7 +36,15 @@ This section is identical in `reals-web`, `reals-backend` and `reals-app`. Repos
 
 - Native WSL Git and GitHub CLI belong exclusively to the developer's work account. Native Windows Git and GitHub CLI belong exclusively to the personal account `Gtestino92`, which owns the Reals repositories.
 - Never log in, log out, switch accounts, change global Git configuration or credential helpers, or print tokens.
-- In WSL, implement, validate and commit locally, but do not publish Reals through WSL Git. Return the exact PowerShell commands the developer runs from Windows. From native Windows, an authorized push may run directly.
+- In WSL, implement, validate and commit locally. Never publish Reals with WSL Git or the WSL GitHub CLI.
+- Publish an authorized push with native Windows Git. From WSL, call it by its full path, `/mnt/c/Program Files/Git/cmd/git.exe`, because it is not on the WSL `PATH`. Pass `-C` with the repository's Windows path, for example `C:\Users\<user>\Documents\Git\<repository>`.
+- Before pushing, run these read-only checks and stop at the first failure:
+  - `/mnt/c/Program Files/GitHub CLI/gh.exe auth status` shows `Gtestino92` as the active account.
+  - `git.exe credential-manager github list` lists only `Gtestino92`.
+  - The push URL is under `https://github.com/Gtestino92/`.
+  - The branch is a work branch, not a protected base.
+- If any check fails, do not push. Return the exact PowerShell commands the developer runs from Windows instead.
+- After pushing, confirm the remote head with `git.exe ls-remote` before reporting the push.
 
 ### Validation and reporting
 
