@@ -23,6 +23,7 @@ class PhoneVerificationAttemptRow(
     val keyVersion: Int,
     val createdAt: OffsetDateTime,
     val expiresAt: OffsetDateTime,
+    val provider: String,
     val closedAt: OffsetDateTime?
 ) {
     val open: Boolean get() = closedAt == null
@@ -102,16 +103,22 @@ class PhoneVerificationRepository(private val jdbc: JdbcTemplate) {
         phoneDigest: ByteArray,
         keyVersion: Int,
         createdAt: OffsetDateTime,
-        expiresAt: OffsetDateTime
+        expiresAt: OffsetDateTime,
+        provider: String
     ) {
         jdbc.update(
             """
-            insert into phone_verification_attempts(id, user_id, open_owner_id, phone_digest, key_version, created_at, expires_at)
-            values (?, ?, ?, ?, ?, ?, ?)
+            insert into phone_verification_attempts(id, user_id, open_owner_id, phone_digest, key_version, created_at, expires_at, provider)
+            values (?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
-            id, userId, userId, phoneDigest, keyVersion, createdAt, expiresAt
+            id, userId, userId, phoneDigest, keyVersion, createdAt, expiresAt, provider
         )
     }
+
+    fun reserveExchange(id: UUID): Boolean = jdbc.update(
+        "update phone_verification_attempts set exchange_reserved = true where id = ? and not exchange_reserved",
+        id
+    ) == 1
 
     fun closeAttempt(id: UUID, outcome: PhoneAttemptOutcome, now: OffsetDateTime): Int =
         jdbc.update(
@@ -177,6 +184,7 @@ class PhoneVerificationRepository(private val jdbc: JdbcTemplate) {
         keyVersion = getInt("key_version"),
         createdAt = getObject("created_at", OffsetDateTime::class.java),
         expiresAt = getObject("expires_at", OffsetDateTime::class.java),
+        provider = getString("provider"),
         closedAt = getObject("closed_at", OffsetDateTime::class.java)
     )
 }

@@ -484,6 +484,8 @@ Release review must establish the legal basis for third-party processing indepen
 
 ## Phone verification boundary
 
+The optional DEV Telegram route requires primary Firebase authentication and verified App Check. It validates an attempt-bound OIDC proof of an account-associated number. Current SIM access is unnecessary. See `phone-verification.md` for exchange reservation, key separation, freshness and failure handling.
+
 Phone verification (`phone-verification.md`) shares the Firebase project with primary
 authentication. Firebase phone-authenticated tokens are rejected as credentials on every
 route (`UNSUPPORTED_AUTH_PROVIDER`); they are validated only as completion evidence by a

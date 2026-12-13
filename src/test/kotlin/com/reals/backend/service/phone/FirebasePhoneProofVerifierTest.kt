@@ -36,7 +36,7 @@ class FirebasePhoneProofVerifierTest {
 
         assertEquals(PhoneVerificationProvider.FIREBASE, result.provider)
         assertEquals(PHONE, result.phoneNumber)
-        assertEquals(Instant.ofEpochSecond(AUTH_TIME), result.authenticatedAt)
+        assertEquals(Instant.ofEpochSecond(AUTH_TIME), (result.evidence as PhoneEvidenceTime.FirebaseAuthentication).instant)
         assertEquals(UID, result.providerSubject)
         assertFalse(result.toString().contains(PHONE))
         Mockito.verify(firebaseAuth).verifyIdToken(TOKEN, true)

@@ -2,7 +2,6 @@ package com.reals.backend.service.phone
 
 import com.reals.backend.config.PhoneVerificationProperties
 import com.reals.backend.config.SharedContactsProperties
-import org.springframework.beans.factory.ObjectProvider
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Service
 import java.util.UUID
@@ -11,10 +10,10 @@ import java.util.UUID
 class PhoneVerificationBenefits(
     private val properties: PhoneVerificationProperties,
     private val sharedContacts: SharedContactsProperties,
-    private val verifiers: ObjectProvider<PhoneProofVerifier>,
+    private val providers: PhoneProofProviders,
     private val jdbc: NamedParameterJdbcTemplate
 ) {
-    fun enabled() = properties.enabled && verifiers.ifAvailable != null
+    fun enabled() = properties.enabled && providers.available().isNotEmpty()
 
     fun verifiedUsers(ids: Collection<UUID>): Set<UUID> {
         if (ids.isEmpty() || !enabled()) return emptySet()

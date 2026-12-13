@@ -369,7 +369,7 @@ Phone verification (`phone-verification.md`) mocks every provider interaction; n
 sent and no Firebase connectivity is needed.
 
 ```text
-./mvnw -Dtest=PhoneVerificationPostgresIT,PhoneVerificationDisabledIntegrationTest,FirebasePhoneProofVerifierTest,PhoneVerificationConfigurationTest,FirebaseTokenFilterTest test
+./mvnw -Dtest=PhoneVerificationPostgresIT,PhoneVerificationDisabledIntegrationTest,FirebasePhoneProofVerifierTest,TelegramPhoneVerifierTest,PhoneVerificationConfigurationTest,FirebaseTokenFilterTest test
 ```
 
 `PhoneVerificationPostgresIT` needs Docker (Testcontainers PostgreSQL) and covers the

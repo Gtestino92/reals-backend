@@ -61,9 +61,8 @@ class FirebasePhoneProofVerifier(
         if (!phoneOnly(account, phoneNumber)) throw PhoneVerificationError.proofIdentityRejected()
 
         return VerifiedPhonePossession(
-            provider = PhoneVerificationProvider.FIREBASE,
+            evidence = PhoneEvidenceTime.FirebaseAuthentication(Instant.ofEpochSecond(authTime)),
             phoneNumber = phoneNumber,
-            authenticatedAt = Instant.ofEpochSecond(authTime),
             eventKey = eventKey(token.uid, authTime),
             providerSubject = token.uid
         )

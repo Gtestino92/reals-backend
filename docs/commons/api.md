@@ -897,8 +897,7 @@ Web adoption is separate. Replace both sessions' playback-triggered full refresh
 
 ## Phone number verification
 
-Optional, owner-only phone possession verification (not authentication, identity
-verification or KYC). Disabled by default and DEV-only; architecture, security boundary,
+Optional, owner-only verification accepts Firebase phone sign-in or the verified number associated with a Telegram account. Disabled by default and DEV-only; architecture, security boundary,
 key rotation and the Web handoff are in `../phone-verification.md`.
 
 Owner status and successful completion include `publicBadgeEnabled`, `activeMatchBonusMax` and `verifiedPhoneRankingBenefitAvailable`. The ranking flag requires available phone infrastructure and ACTIVE probabilistic verified-phone ranking, independently of verification and opt-in. These describe the available configuration. The maximum is a potential bonus subject to the reliability ceiling. Unavailable benefits return false for both flags and zero for the capacity bonus.
@@ -913,14 +912,18 @@ Any Firebase token whose verified `firebase.identities` lists a linked `phone` c
 rejected on every route with `401 AUTH_METHOD_NOT_ALLOWED`, including password or Google
 tokens of existing accounts; identities without a linked phone are unaffected.
 All responses, including errors, carry `Cache-Control: no-store`. Request bodies are JSON
-objects with exactly the listed property, at most 8192 bytes.
+objects with exactly the listed properties, at most 8192 bytes.
 
 | Method/path | Request | Success |
 | --- | --- | --- |
 | `GET /api/me/phone-verification` | none | `200` `PhoneVerificationStatus` |
 | `POST /api/me/phone-verification/attempts` | `{"phoneNumber": string}` international form (`+` required; spaces, `-`, `.`, `()` allowed) | `201` `PhoneVerificationAttempt` |
 | `POST /api/me/phone-verification/attempts/{attemptId}/completion` | `{"idToken": string}` secondary-session Firebase phone ID token | `200` `PhoneVerificationStatus` |
+| `POST /api/me/phone-verification/telegram/attempts` | {"phoneNumber": string} | 201 with UUID `attemptId`, offset timestamps `expiresAt` and `serverTime`, and HTTPS `authorizationUrl` |
+| `POST /api/me/phone-verification/telegram/attempts/{attemptId}/completion` | exactly {"code": string, "state": string} | 200 with full owner status |
 | `DELETE /api/me/phone-verification` | none | `204`; idempotent; allowed while the feature is disabled |
+
+Owner status includes `availableProviders`, an ordered list of startable providers (FIREBASE, TELEGRAM, either alone, or empty). An association can retain a disabled provider. Both Telegram POSTs require primary Firebase authentication and verified App Check. Follow the returned URL, match the pending account and attempt, and submit the callback values once. The code accepts 1-2048 visible ASCII characters and state is 43 base64url characters. On timeout refresh status; start fresh after denial, failed exchange, or reauthentication. Existing error envelope, no-store and Retry-After conventions apply.
 
 `PhoneVerificationStatus`:
 
@@ -928,6 +931,7 @@ objects with exactly the listed property, at most 8192 bytes.
 {
   "available": true,
   "verified": true,
+  "availableProviders": ["FIREBASE"],
   "verifiedPhoneRankingBenefitAvailable": false,
   "publicBadgeEnabled": false,
   "activeMatchBonusMax": 0,
@@ -958,7 +962,7 @@ After recent primary authentication, starting with the account's current normali
 returns HTTP 409 without consuming attempt quota, superseding an open attempt or changing
 the association or its verification time. Start never checks another account's ownership.
 
-Completion derives the number from the verified token; it must match the attempt's
+Firebase completion derives the number from the verified token; it must match the attempt's
 number. The phone token must be fresh: `now < auth_time + 300 s` (default), must not predate
 the attempt (`auth_time >= floorToSecond(attempt creation) − 60 s`, default skew; start the
 attempt before the phone sign-in), and its Firebase sign-in event must not have been used

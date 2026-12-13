@@ -653,7 +653,7 @@ deploying a B2 revision, each at least 30 minutes, at similar traffic:
 
 #### Phone verification roadmap
 
-Phone ownership verification is implemented behind DEV-only safeguards. Telegram is the next provider to investigate. Technical validation and implementation are pending. Firebase production activation remains blocked on the [phone verification production requirements](phone-verification.md), including auxiliary-account safeguards, test-number cleanup, real-SMS delivery and abuse controls, privacy review and production-like QA.
+Phone ownership verification is implemented behind DEV-only safeguards. The optional Telegram backend requires a compatible reviewed Web callback, explicit DEV configuration and end-to-end provider QA. Firebase production activation remains blocked on the [phone verification production requirements](phone-verification.md), including auxiliary-account safeguards, test-number cleanup, real-SMS delivery and abuse controls, privacy review and production-like QA.
 
 #### Cross-platform import strategy
 

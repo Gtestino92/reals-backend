@@ -31,9 +31,26 @@ class PhoneVerificationProperties(
     /** Upper bound for the JSON request body of start and completion requests. */
     val maxBodyBytes: Int = 8192,
     /** Rows removed per opportunistic cleanup statement. */
-    val cleanupBatchSize: Int = 100
+    val cleanupBatchSize: Int = 100,
+    val firebaseEnabled: Boolean = true,
+    val telegramEnabled: Boolean = false,
+    val telegramClientId: String = "",
+    val telegramClientSecret: String = "",
+    val telegramRedirectUri: String = "",
+    telegramBindingSecret: String = ""
 ) {
     val supportedRegions: Set<String> = supportedRegions.map { it.trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+
+    val bindingKey = if (enabled && telegramEnabled) {
+        val bytes = runCatching { java.util.Base64.getDecoder().decode(telegramBindingSecret) }.getOrNull()
+        require(bytes != null && bytes.size >= 32) { "Telegram requires a dedicated Base64 binding secret of at least 32 bytes" }
+        require(telegramClientId.matches(Regex("[0-9]{1,32}")) && telegramClientSecret.isNotBlank() &&
+            telegramClientSecret.all { it.code in 33..126 }) { "Invalid Telegram OIDC credentials" }
+        val uri = runCatching { java.net.URI(telegramRedirectUri) }.getOrNull()
+        require(uri != null && uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+            uri.fragment == null && uri.query == null) { "Telegram requires an exact registered HTTPS redirect URI" }
+        javax.crypto.spec.SecretKeySpec(bytes, "HmacSHA256")
+    } else null
 
     init {
         require(activeMatchBonusMax in 0..1) { "phone-verification.active-match-bonus-max must be zero or one" }
