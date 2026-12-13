@@ -919,9 +919,13 @@ objects with exactly the listed properties, at most 8192 bytes.
 | `GET /api/me/phone-verification` | none | `200` `PhoneVerificationStatus` |
 | `POST /api/me/phone-verification/attempts` | `{"phoneNumber": string}` international form (`+` required; spaces, `-`, `.`, `()` allowed) | `201` `PhoneVerificationAttempt` |
 | `POST /api/me/phone-verification/attempts/{attemptId}/completion` | `{"idToken": string}` secondary-session Firebase phone ID token | `200` `PhoneVerificationStatus` |
-| `POST /api/me/phone-verification/telegram/attempts` | {"phoneNumber": string} | 201 with UUID `attemptId`, offset timestamps `expiresAt` and `serverTime`, and HTTPS `authorizationUrl` |
+| `POST /api/me/phone-verification/telegram/attempts` | `{}` or `{"phoneNumber": string}` | 201 with UUID `attemptId`, offset timestamps `expiresAt` and `serverTime`, and HTTPS `authorizationUrl` |
 | `POST /api/me/phone-verification/telegram/attempts/{attemptId}/completion` | exactly {"code": string, "state": string} | 200 with full owner status |
 | `DELETE /api/me/phone-verification` | none | `204`; idempotent; allowed while the feature is disabled |
+
+For Telegram, `{}` takes the number solely from verified provider evidence. Supplying `phoneNumber` binds the attempt to its normalized digest and requires equality at completion. Explicit null, blank strings and additional keys are invalid. A numberless completion for the current number returns 200 and consumes the attempt while preserving the association, provider and verification time. Both forms share replacement authentication, quota and ownership checks.
+
+`supportedCountries` describes Firebase regions. Telegram accepts valid international numbers with a geographic region. For verified Argentine Telegram claims the server validates the mobile form with prefix 9, including when the signed number omits that prefix. For a number-bound Argentine mobile attempt, supply the international mobile form with `+549`. Client-supplied numbers follow ordinary international normalization.
 
 Owner status includes `availableProviders`, an ordered list of startable providers (FIREBASE, TELEGRAM, either alone, or empty). An association can retain a disabled provider. Both Telegram POSTs require primary Firebase authentication and verified App Check. Follow the returned URL, match the pending account and attempt, and submit the callback values once. The code accepts 1-2048 visible ASCII characters and state is 43 base64url characters. On timeout refresh status; start fresh after denial, failed exchange, or reauthentication. Existing error envelope, no-store and Retry-After conventions apply.
 
@@ -979,7 +983,7 @@ Errors use `{code, error, message}`; messages never echo numbers or tokens.
 | `PHONE_VERIFICATION_INVALID_REQUEST` | 400 | malformed body, extra or missing property, non-string or blank value |
 | `PHONE_VERIFICATION_BODY_TOO_LARGE` | 413 | body above the configured limit |
 | `PHONE_NUMBER_INVALID` | 400 | not a valid international number |
-| `PHONE_NUMBER_UNSUPPORTED_COUNTRY` | 422 | country outside `supportedCountries` |
+| `PHONE_NUMBER_UNSUPPORTED_COUNTRY` | 422 | Firebase country outside `supportedCountries`, or Telegram number without a geographic region |
 | `PHONE_VERIFICATION_ATTEMPT_NOT_FOUND` | 404 | unknown attempt or another account's attempt |
 | `PHONE_VERIFICATION_ATTEMPT_EXPIRED` | 409 | `now >= expiresAt` |
 | `PHONE_VERIFICATION_ATTEMPT_STALE` | 409 | attempt completed, superseded, invalidated by removal or account deletion, or created under another key version |

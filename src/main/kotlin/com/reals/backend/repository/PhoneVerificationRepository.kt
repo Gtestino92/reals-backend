@@ -19,7 +19,7 @@ class PhoneAssociationRow(
 class PhoneVerificationAttemptRow(
     val id: UUID,
     val userId: UUID,
-    val phoneDigest: ByteArray,
+    val phoneDigest: ByteArray?,
     val keyVersion: Int,
     val createdAt: OffsetDateTime,
     val expiresAt: OffsetDateTime,
@@ -57,6 +57,11 @@ class PhoneVerificationRepository(private val jdbc: JdbcTemplate) {
 
     fun findAssociationOwner(phoneDigest: ByteArray): UUID? =
         jdbc.query("select user_id from phone_verifications where phone_digest = ?", { rs, _ ->
+            rs.getObject(1, UUID::class.java)
+        }, phoneDigest).singleOrNull()
+
+    fun findTelegramOwner(phoneDigest: ByteArray): UUID? =
+        jdbc.query("select user_id from phone_verifications where phone_digest = ? and provider = 'TELEGRAM'", { rs, _ ->
             rs.getObject(1, UUID::class.java)
         }, phoneDigest).singleOrNull()
 
@@ -100,7 +105,7 @@ class PhoneVerificationRepository(private val jdbc: JdbcTemplate) {
     fun insertAttempt(
         id: UUID,
         userId: UUID,
-        phoneDigest: ByteArray,
+        phoneDigest: ByteArray?,
         keyVersion: Int,
         createdAt: OffsetDateTime,
         expiresAt: OffsetDateTime,

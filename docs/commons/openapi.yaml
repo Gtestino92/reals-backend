@@ -222,7 +222,7 @@ paths:
     post:
       tags: [Me]
       summary: Start a Telegram OIDC verification attempt
-      description: Replacement requires recent primary authentication. The account's current normalized number is rejected without consuming attempt quota or superseding an open attempt. A successful start supersedes any open attempt. Ownership by other accounts is checked only after proof.
+      description: Send {} to use the verified Telegram account number, or supply an international phoneNumber to bind the attempt to that number. Replacement requires recent primary authentication. Supplying the current number is rejected at start. A successful start supersedes any open attempt. Ownership by other accounts is checked only after proof.
       requestBody:
         required: true
         content:
@@ -230,7 +230,6 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [phoneNumber]
               properties:
                 phoneNumber: { type: string, maxLength: 32, example: '+54 9 11 2345-6781', description: International form with leading + }
       responses:
@@ -251,7 +250,7 @@ paths:
     post:
       tags: [Me]
       summary: Complete a Telegram attempt with a single-use code
-      description: Requires the original primary session and validated App Check. The signed verified number must match the attempt. Start fresh after an exchange failure.
+      description: Requires the original primary session and validated App Check. The canonical signed number must match any supplied phoneNumber. A numberless attempt resolving to the current association succeeds and preserves its verification time. Start fresh after an exchange failure.
       parameters:
         - in: path
           name: attemptId
@@ -3926,7 +3925,7 @@ components:
         verifiedAt: { type: string, format: date-time, nullable: true }
         countryCode: { type: string, example: AR, nullable: true }
         lastDigits: { type: string, minLength: 2, maxLength: 2, nullable: true }
-        supportedCountries: { type: array, items: { type: string } }
+        supportedCountries: { type: array, items: { type: string }, description: Firebase dialing regions. Telegram accepts valid international numbers with a geographic region. }
         recentAuthenticationRequired: { type: boolean, description: True when replacing or removing requires a recent primary sign-in }
         recentAuthenticationMaxAgeSeconds: { type: integer, format: int64 }
         attemptTtlSeconds: { type: integer, format: int64 }

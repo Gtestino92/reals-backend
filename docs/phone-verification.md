@@ -26,7 +26,7 @@ Configuration: `configuration.md#phone-verification`.
   never names the other account.
 - Reversible account deletion keeps the number reserved; restoration keeps it;
   finalized deletion releases it.
-- Initial supported country: Argentina (`AR`), configurable.
+- Firebase supports Argentina (`AR`) by default through its configurable SMS country list. Telegram accepts valid international numbers with a geographic region.
 - The owner controls the association. Authorized partner summaries and visual profiles can expose a single possession badge, `phoneVerified`. The verification evidence stays private.
 - DEV can independently enable the public badge and one additional active Match slot. Both derive from the current association under the configured HMAC key version. Successful replacement preserves both benefits. Removal affects subsequent reads and admissions immediately after commit.
 - Final admission reads both participants in one batch after locking their account rows. Association writes take the owner's account lock first. A cap reduction preserves existing engagements and blocks new admission while the active count is at or above the new cap.
@@ -225,6 +225,10 @@ it immediately.
 
 Telegram evidence is the signed verified number associated with a Telegram account. Current SIM possession is unnecessary. The same number digest, badge, capacity, ranking, replacement, removal and account-deletion rules apply to both providers.
 
+V56 allows a null attempt digest only for Telegram. Start with `{}` to verify the number from the signed account claim. A supplied number remains strictly bound to its normalized digest. Completing a numberless attempt for the current number consumes the replay event and attempt while preserving the original verification time and provider. Both start forms use the same quota and owner lock.
+
+Only verified Telegram evidence supplies the known-mobile context for Argentina. The service validates the original international digits with libphonenumber. For a valid AR number missing the mobile 9, it tries the international mobile form and requires a valid MOBILE result with exactly the same remaining digits. Other countries receive no prefix correction. Contact import, Firebase proof normalization and client-entered numbers keep their existing rules. The observed Settings display does not establish the signed claim's shape.
+
 V55 backfills attempt provider as FIREBASE and permits TELEGRAM associations. A Telegram start returns a server-built authorization URL requesting only `openid phone`. The server derives state, nonce and the PKCE S256 verifier independently from a dedicated key, owner and random attempt ID. Rotating this key invalidates outstanding callbacks. Never record the URL, callback query, tokens or provider subject in logs.
 
 Completion validates state and commits one exchange reservation under the owner and attempt locks. A failed or ambiguous exchange consumes that reservation. Refresh status and start a new attempt after reauthentication if needed. No association changes until the final transaction. Superseding, removal and deletion can close a reserved attempt while the server calls the provider. Finalization takes both locks again and checks the attempt, account, key version, primary authentication, signed number and time limits before committing.
@@ -367,6 +371,8 @@ real-SMS tokens. Hosted DEV verifications therefore prove only that the flow wor
 ### DEV rollback after Telegram activation
 
 V55 is additive for Firebase-only data. Before activation, a pre-Telegram binary is a rollback candidate only after confirming that both the association and attempt tables contain zero TELEGRAM rows and completing the ordinary migration compatibility checks. An attempt can exist before the first successful association.
+
+After V56 numberless attempts exist, retain Backend and Web versions that understand the empty start body and nullable attempt digest. Drain older Telegram writers before enabling the corrected flow across DEV. V56 preserves stored digests; it does not rehash associations. After valid proof of a canonical AR mobile number, the Backend also checks whether its older spelling is reserved by a TELEGRAM association. Such an association stays reserved for its owner with its original digest. Firebase fixed-line associations remain distinct.
 
 After activation, keep Telegram-aware Backend and Web versions throughout rollback. Older Backend versions cannot decode a TELEGRAM association in owner status, even with verification disabled, and their Firebase completion path does not check the attempt provider.
 

@@ -684,7 +684,7 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
         val a = owner()
         val b = owner()
         verify(b, numberB)
-        val attempt = telegramStart(b, numberA)
+        val attempt = telegramStart(b, null)
         Mockito.doReturn(issuance(numberA)).`when`(telegram).exchange(b, attempt, "code")
         val eventsBefore = countRows("phone_verification_proof_events")
         val digest = contactIdentifier(numberA)
@@ -917,12 +917,14 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
                 (id,user_id,open_owner_id,phone_digest,key_version,created_at,expires_at)
                 values (?,?,?,?,1,now(),now()+interval '10 minutes')""", UUID.randomUUID(), owner, owner, ByteArray(32))
             migrate("V55__telegram_phone_verification.sql")
+            migrate("V56__numberless_telegram_attempts.sql")
             assertEquals("FIREBASE", jdbcTemplate.queryForObject("select provider from phone_verification_attempts", String::class.java))
+            assertFailsWith<DataIntegrityViolationException> { jdbcTemplate.update("update phone_verification_attempts set phone_digest = null") }
             tx.setRollbackOnly()
         }
     }
 
-    private fun telegramStart(user: UUID, number: String): UUID {
+    private fun telegramStart(user: UUID, number: String?): UUID {
         Mockito.doReturn("https://oauth.telegram.org/auth?fixture").`when`(telegram)
             .authorizationUrl(Mockito.eq(user) ?: user, Mockito.any(UUID::class.java) ?: user)
         return service.startTelegram(user, fresh(), number).attemptId
@@ -933,11 +935,72 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
     )
 
     @Test
+    fun signedArgentineMobileCanonicalizesOnlyForTelegramAndPreservesSameAssociation() {
+        val user = owner()
+        val missingNine = numberA.replaceFirst("+549", "+54")
+        verify(user, numberA)
+        val original = service.status(user)
+        clock.advance(Duration.ofSeconds(10))
+        val attempt = telegramStart(user, null)
+        assertNull(repository.findAttempt(attempt)!!.phoneDigest)
+        Mockito.doReturn(issuance(missingNine)).`when`(telegram).exchange(user, attempt, "code")
+        val completed = service.completeTelegram(user, fresh(), attempt, "code", "state")
+        assertEquals(original.verifiedAt, completed.verifiedAt)
+        assertEquals(PhoneVerificationProvider.FIREBASE, completed.provider)
+        assertCode("PHONE_VERIFICATION_ATTEMPT_STALE") { service.completeTelegram(user, fresh(), attempt, "code", "state") }
+
+        val other = owner()
+        val bound = telegramStart(other, numberA)
+        Mockito.doReturn(issuance(missingNine)).`when`(telegram).exchange(other, bound, "code")
+        assertCode("PHONE_NUMBER_ALREADY_ASSOCIATED") { service.completeTelegram(other, fresh(), bound, "code", "state") }
+        service.remove(user, fresh())
+        // A Firebase fixed-line spelling is a distinct association, even when the national digits coincide.
+        verify(user, missingNine)
+        val retry = telegramStart(other, numberA)
+        Mockito.doReturn(issuance(missingNine)).`when`(telegram).exchange(other, retry, "code")
+        service.completeTelegram(other, fresh(), retry, "code", "state")
+        assertContentEquals(contactIdentifier(numberA), repository.findAssociation(other)!!.phoneDigest)
+    }
+
+    @Test
+    fun preexistingTelegramDigestRemainsReservedWithoutRewritingTheAssociation() {
+        val user = owner()
+        val other = owner()
+        val old = numberA.replaceFirst("+549", "+54")
+        repository.ensureKeyState(1)
+        repository.insertAssociation(user, contactIdentifier(old), 1, "TELEGRAM", "AR", old.takeLast(2), clock.instant().atOffset(ZoneOffset.UTC))
+        val bound = service.start(other, fresh(), numberA)
+        stubProof("legacy.t.s", numberA)
+        assertCode("PHONE_NUMBER_ALREADY_ASSOCIATED") { service.complete(other, fresh(), bound.attemptId, "legacy.t.s") }
+        val pending = telegramStart(user, null)
+        Mockito.doReturn(issuance(old)).`when`(telegram).exchange(user, pending, "code")
+        service.completeTelegram(user, fresh(), pending, "code", "state")
+        assertContentEquals(contactIdentifier(old), repository.findAssociation(user)!!.phoneDigest)
+    }
+
+    @Test
+    fun telegramAcceptsInternationalGeographicNumbersAndRejectsInvalidClaims() {
+        val user = owner()
+        val international = "+12025550123"
+        assertCode("PHONE_NUMBER_UNSUPPORTED_COUNTRY") { service.start(user, fresh(), international) }
+        val bound = telegramStart(user, international)
+        Mockito.doReturn(issuance(international)).`when`(telegram).exchange(user, bound, "code")
+        assertEquals("US", service.completeTelegram(user, fresh(), bound, "code", "state").countryCode)
+        for ((claim, error) in listOf("+80012345678" to "PHONE_NUMBER_UNSUPPORTED_COUNTRY", "+5411" to "PHONE_PROOF_INVALID",
+            "+54091123456781" to "PHONE_PROOF_INVALID")) {
+            val attempt = telegramStart(user, null)
+            Mockito.doReturn(issuance(claim)).`when`(telegram).exchange(user, attempt, "code")
+            assertCode(error) { service.completeTelegram(user, fresh(), attempt, "code", "state") }
+        }
+        assertContentEquals(contactIdentifier(international), repository.findAssociation(user)!!.phoneDigest)
+    }
+
+    @Test
     fun telegramReplacesFirebaseWithSameBenefitsAndSharedUniqueness() {
         val user = owner()
         val other = owner()
         verify(user, numberA)
-        val attempt = telegramStart(user, numberB)
+        val attempt = telegramStart(user, null)
         assertCode("PHONE_VERIFICATION_ATTEMPT_NOT_FOUND") { service.complete(user, fresh(), attempt, "wrong.route") }
         assertCode("PHONE_VERIFICATION_ATTEMPT_NOT_FOUND") { service.completeTelegram(other, fresh(), attempt, "code", "state") }
         Mockito.doReturn(issuance(numberB)).`when`(telegram).exchange(user, attempt, "code")
@@ -1027,7 +1090,13 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
         mvc.perform(request(path, """{"phoneNumber":"$numberA"}""")).andExpect(status().isUnauthorized)
         Mockito.doReturn("https://oauth.telegram.org/auth?fixture").`when`(telegram)
             .authorizationUrl(Mockito.eq(user) ?: user, Mockito.any(UUID::class.java) ?: user)
-        val result = mvc.perform(request(path, """{"phoneNumber":"$numberA"}""")
+        for (bad in listOf("null", "[]", """{"phoneNumber":null}""", """{"phoneNumber":""}""", """{"other":1}""", "{} {}")) {
+            mvc.perform(request(path, bad).requestAttr(FirebaseAppCheckFilter.VALID_APP_ID_ATTRIBUTE, "fixture"))
+                .andExpect(status().isBadRequest)
+        }
+        mvc.perform(request(path, """{"phoneNumber":"$numberA"}""").requestAttr(FirebaseAppCheckFilter.VALID_APP_ID_ATTRIBUTE, "fixture"))
+            .andExpect(status().isCreated)
+        val result = mvc.perform(request(path, "{}")
             .requestAttr(FirebaseAppCheckFilter.VALID_APP_ID_ATTRIBUTE, "fixture"))
             .andExpect(status().isCreated).andExpect(hasNoStore())
             .andExpect(jsonPath("$.authorizationUrl").value("https://oauth.telegram.org/auth?fixture"))

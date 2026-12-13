@@ -68,7 +68,8 @@ class PhoneVerificationController(
     @PostMapping("/telegram/attempts", consumes = ["application/json"])
     fun startTelegram(@CurrentUserAuth auth: CurrentUserAuthContext, request: HttpServletRequest): ResponseEntity<TelegramAttemptStarted> {
         requireTelegramSession(auth, request)
-        return noStore(HttpStatus.CREATED).body(service.startTelegram(auth.userId, auth.primary(), singleStringField(request, "phoneNumber")))
+        val body = fields(request, setOf("phoneNumber"), allowEmpty = true)
+        return noStore(HttpStatus.CREATED).body(service.startTelegram(auth.userId, auth.primary(), body.get("phoneNumber")?.asString()))
     }
 
     @PostMapping("/telegram/attempts/{attemptId}/completion", consumes = ["application/json"])
@@ -111,7 +112,7 @@ class PhoneVerificationController(
     private fun singleStringField(request: HttpServletRequest, name: String): String =
         fields(request, setOf(name)).get(name).asString()
 
-    private fun fields(request: HttpServletRequest, names: Set<String>): JsonNode {
+    private fun fields(request: HttpServletRequest, names: Set<String>, allowEmpty: Boolean = false): JsonNode {
         val bytes = request.inputStream.readNBytes(properties.maxBodyBytes + 1)
         if (bytes.size > properties.maxBodyBytes) {
             throw PhoneVerificationError(413, "PHONE_VERIFICATION_BODY_TOO_LARGE", "Phone verification request is too large")
@@ -121,6 +122,7 @@ class PhoneVerificationController(
         } catch (_: tools.jackson.core.JacksonException) {
             throw PhoneVerificationError.invalidRequest()
         }
+        if (allowEmpty && root != null && root.isObject && root.size() == 0) return root
         if (root == null || !root.isObject || root.propertyNames().toSet() != names ||
             names.any { !root.path(it).isString || root.path(it).asString().isBlank() }) throw PhoneVerificationError.invalidRequest()
         return root
