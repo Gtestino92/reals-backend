@@ -32,7 +32,30 @@ class PhoneNumberPolicy(
         return NormalizedPhoneNumber(e164, region)
     }
 
-    fun supported(number: NormalizedPhoneNumber): Boolean = number.regionCode in properties.supportedRegions
+    /** Only signed Telegram account numbers supply the known-mobile context for Argentina. */
+    fun verifiedTelegramNumber(input: String): NormalizedPhoneNumber? {
+        val number = normalize(input) ?: return null
+        if (number.e164 != input) return null
+        if (number.regionCode != "AR") return number
+        fun isMobile(value: NormalizedPhoneNumber) =
+            phones.getNumberType(phones.parse(value.e164, "AR")) == PhoneNumberUtil.PhoneNumberType.MOBILE
+        if (isMobile(number)) return number
+        val candidate = "+549" + input.removePrefix("+54")
+        return normalize(candidate)?.takeIf { it.e164 == candidate && it.regionCode == "AR" && isMobile(it) }
+    }
+
+    fun supported(number: NormalizedPhoneNumber, provider: PhoneVerificationProvider): Boolean = when (provider) {
+        PhoneVerificationProvider.FIREBASE -> number.regionCode in properties.supportedRegions
+        PhoneVerificationProvider.TELEGRAM -> number.regionCode in phones.supportedRegions
+    }
+
+    /** Previous Telegram versions could persist the valid AR spelling without the mobile 9. */
+    fun legacyTelegramDigest(number: NormalizedPhoneNumber): ByteArray? {
+        if (number.regionCode != "AR" || !number.e164.startsWith("+549")) return null
+        val previous = "+54" + number.e164.removePrefix("+549")
+        if (verifiedTelegramNumber(previous)?.e164 != number.e164) return null
+        return pseudonymizer.identifier(previous)
+    }
 
     fun digest(number: NormalizedPhoneNumber): ByteArray = pseudonymizer.identifier(number.e164)
 

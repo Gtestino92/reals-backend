@@ -68,21 +68,32 @@ class PhoneVerificationService(
         toStatus(association, available = featureAvailable(repository.keyStateVersion()))
     }!!
 
-    fun start(userId: UUID, primary: PrimaryAuthentication, rawPhoneNumber: String): PhoneVerificationAttemptStarted =
-        startAttempt(userId, primary, rawPhoneNumber, PhoneVerificationProvider.FIREBASE)
+    fun start(userId: UUID, primary: PrimaryAuthentication, rawPhoneNumber: String): PhoneVerificationAttemptStarted {
+        val provider = PhoneVerificationProvider.FIREBASE
+        requireProvider(provider)
+        val number = intendedNumber(rawPhoneNumber, provider)
+        val attempt = startAttempt(userId, primary, number, provider)
+        return PhoneVerificationAttemptStarted(attempt.attemptId, number.e164, number.regionCode, attempt.expiresAt, attempt.serverTime)
+    }
 
-    fun startTelegram(userId: UUID, primary: PrimaryAuthentication, number: String): TelegramAttemptStarted {
-        val attempt = startAttempt(userId, primary, number, PhoneVerificationProvider.TELEGRAM)
+    fun startTelegram(userId: UUID, primary: PrimaryAuthentication, number: String?): TelegramAttemptStarted {
+        val provider = PhoneVerificationProvider.TELEGRAM
+        requireProvider(provider)
+        val attempt = startAttempt(userId, primary, number?.let { intendedNumber(it, provider) }, provider)
         val url = providers.telegram.getObject().authorizationUrl(userId, attempt.attemptId)
         return TelegramAttemptStarted(attempt.attemptId, attempt.expiresAt, attempt.serverTime, url)
     }
 
-    private fun startAttempt(userId: UUID, primary: PrimaryAuthentication, rawPhoneNumber: String,
-                             provider: PhoneVerificationProvider): PhoneVerificationAttemptStarted {
-        requireProvider(provider)
-        val number = numbers.normalize(rawPhoneNumber) ?: throw PhoneVerificationError.invalidNumber()
-        if (!numbers.supported(number)) throw PhoneVerificationError.unsupportedCountry()
+    private fun intendedNumber(input: String, provider: PhoneVerificationProvider): NormalizedPhoneNumber {
+        val number = numbers.normalize(input) ?: throw PhoneVerificationError.invalidNumber()
+        if (!numbers.supported(number, provider)) throw PhoneVerificationError.unsupportedCountry()
+        return number
+    }
 
+    private class AttemptTiming(val attemptId: UUID, val expiresAt: OffsetDateTime, val serverTime: OffsetDateTime)
+
+    private fun startAttempt(userId: UUID, primary: PrimaryAuthentication, number: NormalizedPhoneNumber?,
+                             provider: PhoneVerificationProvider): AttemptTiming {
         return transactions.execute {
             users.lockActiveUserOrThrow(userId, "Phone verification")
             val now = clock.instant()
@@ -93,7 +104,7 @@ class PhoneVerificationService(
             if (current != null && !recentlyAuthenticated(primary, now)) {
                 throw PhoneVerificationError.recentAuthenticationRequired()
             }
-            val digest = numbers.digest(number)
+            val digest = number?.let(numbers::digest)
             if (current != null && digest.contentEquals(current.phoneDigest)) {
                 throw PhoneVerificationError.alreadyVerified()
             }
@@ -109,7 +120,7 @@ class PhoneVerificationService(
             val expiresAt = nowAt.plus(properties.attemptTtl)
             repository.insertAttempt(attemptId, userId, digest, sharedContacts.keyVersion, nowAt, expiresAt, provider.name)
             cleanup(nowAt)
-            PhoneVerificationAttemptStarted(attemptId, number.e164, number.regionCode, expiresAt, nowAt)
+            AttemptTiming(attemptId, expiresAt, nowAt)
         }!!
     }
 
@@ -191,10 +202,13 @@ class PhoneVerificationService(
             throw PhoneVerificationError.proofStale()
         }
 
-        val number = numbers.normalize(possession.phoneNumber) ?: throw PhoneVerificationError.proofInvalid()
-        if (!numbers.supported(number)) throw PhoneVerificationError.unsupportedCountry()
+        val number = when (possession.provider) {
+            PhoneVerificationProvider.FIREBASE -> numbers.normalize(possession.phoneNumber)
+            PhoneVerificationProvider.TELEGRAM -> numbers.verifiedTelegramNumber(possession.phoneNumber)
+        } ?: throw PhoneVerificationError.proofInvalid()
+        if (!numbers.supported(number, possession.provider)) throw PhoneVerificationError.unsupportedCountry()
         val digest = numbers.digest(number)
-        if (!digest.contentEquals(attempt.phoneDigest)) throw PhoneVerificationError.numberMismatch()
+        if (attempt.phoneDigest != null && !digest.contentEquals(attempt.phoneDigest)) throw PhoneVerificationError.numberMismatch()
 
         // The auxiliary phone identity must never be (or have become) a primary Reals identity.
         if (possession.provider == PhoneVerificationProvider.FIREBASE &&
@@ -208,10 +222,18 @@ class PhoneVerificationService(
         val owner = repository.findAssociationOwner(digest)
         if (owner != null && owner != userId) throw PhoneVerificationError.alreadyAssociated()
 
+        val legacyOwner = numbers.legacyTelegramDigest(number)?.let(repository::findTelegramOwner)
+        if (legacyOwner != null && legacyOwner != userId) throw PhoneVerificationError.alreadyAssociated()
+
         // Mutations. Any rejection below rolls the whole transaction back; nothing needs to survive it.
         requireCompatibleKeyState(repository.ensureKeyState(sharedContacts.keyVersion))
         val retainUntil = evidence.instant.plus(properties.proofMaxAge).plus(REPLAY_RETENTION_MARGIN).atUtc()
         if (!repository.recordProofEvent(possession.eventKey, retainUntil)) throw PhoneVerificationError.proofAlreadyUsed()
+        if (current != null && (legacyOwner == userId || (attempt.phoneDigest == null && digest.contentEquals(current.phoneDigest)))) {
+            check(repository.closeAttempt(attemptId, PhoneAttemptOutcome.COMPLETED, nowAt) == 1)
+            cleanup(nowAt)
+            return toStatus(current, available = true)
+        }
         try {
             repository.deleteAssociation(userId)
             repository.insertAssociation(
