@@ -4,7 +4,7 @@ apply: always
 
 # Always
 
-- `AGENTS.md` is authoritative. These rules summarize it for JetBrains AI Assistant; when they differ, follow `AGENTS.md`.
+- `AGENTS.md` is the authoritative entry point. Resolve its shared workflow instructions at the authorized revision before changing anything; if unavailable, follow its stop/fallback rules. These JetBrains rules supplement local instructions; surface conflicts with the shared policy or `AGENTS.md` rather than silently overriding them.
 - Answer in the user's language.
 - Use the current source, tests and `docs/` (index: `docs/README.md`) as the source of truth. `docs/commons/` is the canonical shared API/domain contract.
 - Preserve the explicit state-machine architecture. Backend owns domain behavior, authoritative lifecycle state and deadlines.
