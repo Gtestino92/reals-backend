@@ -12,11 +12,11 @@ import com.reals.backend.service.PenaltyService
 import com.reals.backend.service.UserService
 import com.reals.backend.service.exception.DomainConflictException
 import com.reals.backend.service.exception.DomainErrorCode
-import org.springframework.beans.factory.ObjectProvider
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import com.reals.backend.repository.PhoneVerificationAttemptRow
 import java.sql.SQLException
 import java.time.Clock
 import java.time.Duration
@@ -30,16 +30,17 @@ import java.util.UUID
  * Owner-only phone possession verification.
  *
  * Lock order on every write path: the owner's `users` row (PESSIMISTIC_WRITE), then the attempt row.
- * Account deletion and finalization take the same `users` row lock first. Provider network calls run
- * before the transaction; all mutable state is revalidated under the lock. Uniqueness of numbers and
+ * Account deletion and finalization take the same `users` row lock first. Provider calls run
+ * outside transactions; all mutable state is revalidated under the lock. Uniqueness of numbers and
  * provider authentication events is backed by PostgreSQL constraints.
  *
  * Time boundaries (backend clock, `now`, read after the aggregate and attempt locks are held, so a request
  * that waited for a lock is judged at the time it actually decides and mutates):
  * - attempt usable while `now < expires_at`; expired at equality;
- * - provider proof fresh while `now < auth_time + proofMaxAge` and `auth_time <= now + proofClockSkew`;
- * - provider proof not older than its attempt: `auth_time >= floorToSecond(attempt.created_at) - proofClockSkew`
+ * - Firebase proof fresh while `now < auth_time + proofMaxAge` and `auth_time <= now + proofClockSkew`;
+ * - Firebase proof not older than its attempt: `auth_time >= floorToSecond(attempt.created_at) - proofClockSkew`
  *   (Firebase `auth_time` is truncated to whole seconds; the skew bounds provider clock lag);
+ * - Telegram issuance uses a fixed 30-second clock tolerance, the same proof age and strict token expiry;
  * - primary authentication recent while `now < auth_time + recentAuthenticationMaxAge`;
  * - rolling attempt quota counts attempts with `created_at > now - 24h`.
  */
@@ -54,7 +55,7 @@ class PhoneVerificationService(
     private val users: UserService,
     private val userRepository: UserRepository,
     private val penalties: PenaltyService,
-    private val verifiers: ObjectProvider<PhoneProofVerifier>,
+    private val providers: PhoneProofProviders,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager
 ) {
@@ -67,9 +68,18 @@ class PhoneVerificationService(
         toStatus(association, available = featureAvailable(repository.keyStateVersion()))
     }!!
 
-    fun start(userId: UUID, primary: PrimaryAuthentication, rawPhoneNumber: String): PhoneVerificationAttemptStarted {
-        requireEnabled()
-        if (verifiers.ifAvailable == null) throw PhoneVerificationError.unavailable()
+    fun start(userId: UUID, primary: PrimaryAuthentication, rawPhoneNumber: String): PhoneVerificationAttemptStarted =
+        startAttempt(userId, primary, rawPhoneNumber, PhoneVerificationProvider.FIREBASE)
+
+    fun startTelegram(userId: UUID, primary: PrimaryAuthentication, number: String): TelegramAttemptStarted {
+        val attempt = startAttempt(userId, primary, number, PhoneVerificationProvider.TELEGRAM)
+        val url = providers.telegram.getObject().authorizationUrl(userId, attempt.attemptId)
+        return TelegramAttemptStarted(attempt.attemptId, attempt.expiresAt, attempt.serverTime, url)
+    }
+
+    private fun startAttempt(userId: UUID, primary: PrimaryAuthentication, rawPhoneNumber: String,
+                             provider: PhoneVerificationProvider): PhoneVerificationAttemptStarted {
+        requireProvider(provider)
         val number = numbers.normalize(rawPhoneNumber) ?: throw PhoneVerificationError.invalidNumber()
         if (!numbers.supported(number)) throw PhoneVerificationError.unsupportedCountry()
 
@@ -97,22 +107,43 @@ class PhoneVerificationService(
             repository.closeOpenAttempts(userId, PhoneAttemptOutcome.SUPERSEDED, nowAt)
             val attemptId = UUID.randomUUID()
             val expiresAt = nowAt.plus(properties.attemptTtl)
-            repository.insertAttempt(attemptId, userId, digest, sharedContacts.keyVersion, nowAt, expiresAt)
+            repository.insertAttempt(attemptId, userId, digest, sharedContacts.keyVersion, nowAt, expiresAt, provider.name)
             cleanup(nowAt)
             PhoneVerificationAttemptStarted(attemptId, number.e164, number.regionCode, expiresAt, nowAt)
         }!!
     }
 
     fun complete(userId: UUID, primary: PrimaryAuthentication, attemptId: UUID, proof: String): PhoneVerificationStatus {
-        requireEnabled()
-        val verifier = verifiers.ifAvailable ?: throw PhoneVerificationError.unavailable()
+        requireProvider(PhoneVerificationProvider.FIREBASE)
+        val verifier = providers.firebase.getObject()
         // Cheap unlocked precheck avoids provider calls for attempts that can never complete.
-        validateAttempt(repository.findAttempt(attemptId), userId, clock.instant())
+        validateAttempt(repository.findAttempt(attemptId), userId, clock.instant(), PhoneVerificationProvider.FIREBASE)
 
         // Provider network calls: outside any transaction and lock.
         val possession = verifier.verify(proof)
 
         return transactions.execute { completeLocked(userId, primary, attemptId, possession) }!!
+    }
+
+    fun completeTelegram(userId: UUID, primary: PrimaryAuthentication, attemptId: UUID, code: String, state: String): PhoneVerificationStatus {
+        val provider = PhoneVerificationProvider.TELEGRAM
+        requireProvider(provider)
+        val verifier = providers.telegram.getObject()
+        transactions.executeWithoutResult {
+            users.lockActiveUserOrThrow(userId, "Phone verification")
+            val attempt = repository.lockAttempt(attemptId)
+            val now = clock.instant()
+            validateAttempt(attempt, userId, now, provider)
+            requireNotBanned(userId, now.atUtc())
+            requireCompatibleKeyState(repository.keyStateVersion())
+            if (repository.findAssociation(userId) != null && !recentlyAuthenticated(primary, now)) {
+                throw PhoneVerificationError.recentAuthenticationRequired()
+            }
+            verifier.checkState(userId, attemptId, state)
+            if (!repository.reserveExchange(attemptId)) throw PhoneVerificationError.attemptStale()
+        }
+        val evidence = verifier.exchange(userId, attemptId, code)
+        return transactions.execute { completeLocked(userId, primary, attemptId, evidence) }!!
     }
 
     fun remove(userId: UUID, primary: PrimaryAuthentication) {
@@ -141,14 +172,22 @@ class PhoneVerificationService(
         val now = clock.instant()
         val nowAt = now.atUtc()
         requireNotBanned(userId, nowAt)
-        validateAttempt(attempt, userId, now)
+        requireProvider(possession.provider)
+        validateAttempt(attempt, userId, now, possession.provider)
         attempt!!
         requireCompatibleKeyState(repository.keyStateVersion())
 
-        if (possession.authenticatedAt.isAfter(now.plus(properties.proofClockSkew))) throw PhoneVerificationError.proofInvalid()
-        if (!now.isBefore(possession.authenticatedAt.plus(properties.proofMaxAge))) throw PhoneVerificationError.proofStale()
-        // A phone sign-in completed before this attempt existed is not evidence for it (not a cryptographic binding).
-        if (possession.authenticatedAt.isBefore(earliestAcceptedAuthentication(attempt.createdAt.toInstant()))) {
+        val evidence = possession.evidence
+        val skew = when (evidence) {
+            is PhoneEvidenceTime.FirebaseAuthentication -> properties.proofClockSkew
+            is PhoneEvidenceTime.TelegramIssuance -> {
+                if (!now.isBefore(evidence.expiresAt)) throw PhoneVerificationError.proofStale()
+                Duration.ofSeconds(30)
+            }
+        }
+        if (evidence.instant.isAfter(now.plus(skew))) throw PhoneVerificationError.proofInvalid()
+        if (!now.isBefore(evidence.instant.plus(properties.proofMaxAge)) ||
+            evidence.instant.isBefore(attempt.createdAt.toInstant().truncatedTo(ChronoUnit.SECONDS).minus(skew))) {
             throw PhoneVerificationError.proofStale()
         }
 
@@ -171,7 +210,7 @@ class PhoneVerificationService(
 
         // Mutations. Any rejection below rolls the whole transaction back; nothing needs to survive it.
         requireCompatibleKeyState(repository.ensureKeyState(sharedContacts.keyVersion))
-        val retainUntil = possession.authenticatedAt.plus(properties.proofMaxAge).plus(REPLAY_RETENTION_MARGIN).atUtc()
+        val retainUntil = evidence.instant.plus(properties.proofMaxAge).plus(REPLAY_RETENTION_MARGIN).atUtc()
         if (!repository.recordProofEvent(possession.eventKey, retainUntil)) throw PhoneVerificationError.proofAlreadyUsed()
         try {
             repository.deleteAssociation(userId)
@@ -199,18 +238,11 @@ class PhoneVerificationService(
         if (properties.enabled && properties.activeMatchBonusMax > 0) homeInvalidation.bump(userId, "phone_capacity_changed")
     }
 
-    private fun validateAttempt(attempt: com.reals.backend.repository.PhoneVerificationAttemptRow?, userId: UUID, now: Instant) {
-        if (attempt == null || attempt.userId != userId) throw PhoneVerificationError.attemptNotFound()
+    private fun validateAttempt(attempt: PhoneVerificationAttemptRow?, userId: UUID, now: Instant, provider: PhoneVerificationProvider) {
+        if (attempt == null || attempt.userId != userId || attempt.provider != provider.name) throw PhoneVerificationError.attemptNotFound()
         if (!attempt.open || attempt.keyVersion != sharedContacts.keyVersion) throw PhoneVerificationError.attemptStale()
         if (!now.isBefore(attempt.expiresAt.toInstant())) throw PhoneVerificationError.attemptExpired()
     }
-
-    /**
-     * Firebase `auth_time` is truncated to whole seconds, so an authentication at or after `createdAt` has
-     * `auth_time >= floorToSecond(createdAt)`; `proofClockSkew` additionally tolerates a provider clock behind ours.
-     */
-    internal fun earliestAcceptedAuthentication(attemptCreatedAt: Instant): Instant =
-        attemptCreatedAt.truncatedTo(ChronoUnit.SECONDS).minus(properties.proofClockSkew)
 
     /** Call only while holding the user-row lock, with a time read after acquiring it. */
     private fun requireNotBanned(userId: UUID, now: OffsetDateTime) {
@@ -224,8 +256,9 @@ class PhoneVerificationService(
         return now.isBefore(authTime.plus(properties.recentAuthenticationMaxAge))
     }
 
-    private fun requireEnabled() {
+    private fun requireProvider(provider: PhoneVerificationProvider) {
         if (!properties.enabled) throw PhoneVerificationError.disabled()
+        if (provider !in providers.available()) throw PhoneVerificationError.unavailable()
     }
 
     /**
@@ -239,13 +272,14 @@ class PhoneVerificationService(
     fun available() = properties.enabled && featureAvailable(repository.keyStateVersion())
 
     private fun featureAvailable(storedVersion: Int?): Boolean =
-        properties.enabled && verifiers.ifAvailable != null && (storedVersion == null || storedVersion == sharedContacts.keyVersion)
+        providers.available().isNotEmpty() && (storedVersion == null || storedVersion == sharedContacts.keyVersion)
 
     private fun cleanup(now: OffsetDateTime) =
         repository.cleanup(now, now.minus(QUOTA_WINDOW), properties.cleanupBatchSize)
 
     private fun toStatus(association: PhoneAssociationRow?, available: Boolean) = PhoneVerificationStatus(
         available = available,
+        availableProviders = if (available) providers.available() else emptyList(),
         verifiedPhoneRankingBenefitAvailable = ranking.offersVerifiedPhoneBenefit(available),
         publicBadgeEnabled = available && properties.publicBadgeEnabled,
         activeMatchBonusMax = if (available) properties.activeMatchBonusMax else 0,

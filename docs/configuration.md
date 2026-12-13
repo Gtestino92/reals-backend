@@ -1110,12 +1110,18 @@ centralized in `PhoneVerificationProperties`; boundaries are allowed while
 
 | Property | Environment variable | Default |
 | --- | --- | --- |
+| `phone-verification.firebase-enabled` | `PHONE_VERIFICATION_FIREBASE_ENABLED` | true |
+| `phone-verification.telegram-enabled` | `PHONE_VERIFICATION_TELEGRAM_ENABLED` | false; DEV/local-firebase only. App Check must be configured in MONITOR or ENFORCED mode; both Telegram writes require a validated token in either mode |
+| `phone-verification.telegram-client-id` | `PHONE_VERIFICATION_TELEGRAM_CLIENT_ID` | Telegram OIDC client identifier |
+| `phone-verification.telegram-client-secret` | `PHONE_VERIFICATION_TELEGRAM_CLIENT_SECRET` | Telegram OIDC client secret |
+| `phone-verification.telegram-redirect-uri` | `PHONE_VERIFICATION_TELEGRAM_REDIRECT_URI` | Exact registered HTTPS callback |
+| `phone-verification.telegram-binding-secret` | `PHONE_VERIFICATION_TELEGRAM_BINDING_SECRET` | Dedicated Base64-encoded random key, at least 32 bytes, shared across instances |
 | `phone-verification.public-badge-enabled` | `PHONE_VERIFICATION_PUBLIC_BADGE_ENABLED` | `false`; enable independently in verification-enabled DEV |
 | `phone-verification.active-match-bonus-max` | `PHONE_VERIFICATION_ACTIVE_MATCH_BONUS_MAX` | `0`; accepts 0 or 1. The reliability Match maximum also applies |
 | `phone-verification.enabled` | `PHONE_VERIFICATION_ENABLED` | `false` (pinned `false` in `application-prod.yml`) |
 | `phone-verification.supported-regions` | `PHONE_VERIFICATION_SUPPORTED_REGIONS` | `AR` |
 | `phone-verification.attempt-ttl` | `PHONE_VERIFICATION_ATTEMPT_TTL` | `PT10M` (max 1 h) |
-| `phone-verification.proof-max-age` | `PHONE_VERIFICATION_PROOF_MAX_AGE` | `PT5M` (Firebase phone `auth_time`) |
+| `phone-verification.proof-max-age` | `PHONE_VERIFICATION_PROOF_MAX_AGE` | `PT5M` (Firebase phone `auth_time` or Telegram token `iat`) |
 | `phone-verification.proof-clock-skew` | `PHONE_VERIFICATION_PROOF_CLOCK_SKEW` | `PT60S` |
 | `phone-verification.recent-authentication-max-age` | `PHONE_VERIFICATION_RECENT_AUTHENTICATION_MAX_AGE` | `PT5M` (primary `auth_time`) |
 | `phone-verification.daily-attempts` | `PHONE_VERIFICATION_DAILY_ATTEMPTS` | `10` per account per rolling 24 h |

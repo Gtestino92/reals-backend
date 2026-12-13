@@ -34,6 +34,9 @@ class PhoneVerificationConfiguration(
             check(!exposure.isProduction()) {
                 "phone-verification.enabled must be false in prod until the production activation blockers are resolved"
             }
+            if (properties.telegramEnabled) {
+                check(properties.bindingKey != sharedContacts.key) { "Telegram requires independent attempt binding material" }
+            }
             check(sharedContacts.enabled && sharedContacts.key != null) {
                 "phone-verification.enabled requires shared-contacts.enabled=true with a configured shared-contacts.secret"
             }

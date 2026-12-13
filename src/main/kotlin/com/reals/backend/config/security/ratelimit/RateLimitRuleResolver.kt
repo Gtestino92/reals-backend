@@ -136,6 +136,6 @@ fun HttpServletRequest.normalizedPath(): String =
     }
 
 private val AUDIO_URL_PATH = Regex("/api/chats/[^/]+/messages/[^/]+/audio-url")
-private val PHONE_VERIFICATION_WRITE_PATH = Regex("^/api/me/phone-verification/attempts(/[^/]+/completion)?$")
+private val PHONE_VERIFICATION_WRITE_PATH = Regex("^/api/me/phone-verification/(?:telegram/)?attempts(/[^/]+/completion)?$")
 private val CONTACT_IMPORT_PATHS = setOf("/api/me/shared-contacts/selection", "/api/me/shared-contacts/selection/additions")
 private val PROFILE_PHOTO_REPLACEMENT_PATH = Regex("^/api/me/profile/photos/[^/]+/file$")

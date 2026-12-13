@@ -218,6 +218,71 @@ paths:
         '422': { description: PHONE_PROOF_INVALID, PHONE_PROOF_STALE, PHONE_PROOF_IDENTITY_REJECTED, PHONE_NUMBER_MISMATCH or PHONE_NUMBER_UNSUPPORTED_COUNTRY, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { description: RATE_LIMIT_EXCEEDED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '503': { description: PHONE_VERIFICATION_UNAVAILABLE or PHONE_VERIFICATION_PROVIDER_UNAVAILABLE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/me/phone-verification/telegram/attempts:
+    post:
+      tags: [Me]
+      summary: Start a Telegram OIDC verification attempt
+      description: Replacement requires recent primary authentication. The account's current normalized number is rejected without consuming attempt quota or superseding an open attempt. A successful start supersedes any open attempt. Ownership by other accounts is checked only after proof.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phoneNumber]
+              properties:
+                phoneNumber: { type: string, maxLength: 32, example: '+54 9 11 2345-6781', description: International form with leading + }
+      responses:
+        '201':
+          description: Attempt created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramPhoneAttempt' }
+        '400': { description: PHONE_VERIFICATION_INVALID_REQUEST or PHONE_NUMBER_INVALID, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { description: Primary Firebase authentication and valid App Check required }
+        '403': { description: PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: PHONE_VERIFICATION_DISABLED or PHONE_NUMBER_ALREADY_VERIFIED or ACTIVE_PENALTY or USER_NOT_ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: PHONE_VERIFICATION_BODY_TOO_LARGE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: PHONE_NUMBER_UNSUPPORTED_COUNTRY, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { description: PHONE_VERIFICATION_RATE_LIMITED (Retry-After seconds) or RATE_LIMIT_EXCEEDED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: PHONE_VERIFICATION_UNAVAILABLE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/me/phone-verification/telegram/attempts/{attemptId}/completion:
+    post:
+      tags: [Me]
+      summary: Complete a Telegram attempt with a single-use code
+      description: Requires the original primary session and validated App Check. The signed verified number must match the attempt. Start fresh after an exchange failure.
+      parameters:
+        - in: path
+          name: attemptId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, state]
+              properties:
+                code: { type: string, minLength: 1, maxLength: 2048, pattern: "^[!-~]+$" }
+                state: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+      responses:
+        '200':
+          description: Association created or replaced
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PhoneVerificationStatus' }
+        '400': { description: PHONE_VERIFICATION_INVALID_REQUEST, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { description: Primary Firebase authentication and valid App Check required }
+        '403': { description: PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: PHONE_VERIFICATION_ATTEMPT_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: PHONE_VERIFICATION_DISABLED, PHONE_VERIFICATION_ATTEMPT_EXPIRED, PHONE_VERIFICATION_ATTEMPT_STALE, PHONE_PROOF_ALREADY_USED, PHONE_NUMBER_ALREADY_ASSOCIATED, ACTIVE_PENALTY or USER_NOT_ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: PHONE_VERIFICATION_BODY_TOO_LARGE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: PHONE_PROOF_INVALID, PHONE_PROOF_STALE, PHONE_PROOF_IDENTITY_REJECTED, PHONE_NUMBER_MISMATCH or PHONE_NUMBER_UNSUPPORTED_COUNTRY, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { description: RATE_LIMIT_EXCEEDED, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: PHONE_VERIFICATION_UNAVAILABLE or PHONE_VERIFICATION_PROVIDER_UNAVAILABLE, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
   /api/admin-auth/status:
     get:
       tags: [Auth]
@@ -3849,14 +3914,15 @@ components:
         defaultRegion: { type: string, nullable: true, minLength: 2, maxLength: 2, description: ISO 3166-1 alpha-2 dialing region for national input }
     PhoneVerificationStatus:
       type: object
-      required: [verifiedPhoneRankingBenefitAvailable, publicBadgeEnabled, activeMatchBonusMax, available, verified, supportedCountries, recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds, attemptTtlSeconds]
+      required: [verifiedPhoneRankingBenefitAvailable, publicBadgeEnabled, activeMatchBonusMax, available, availableProviders, verified, supportedCountries, recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds, attemptTtlSeconds]
       properties:
         verifiedPhoneRankingBenefitAvailable: { type: boolean, description: ACTIVE probabilistic verified-phone ranking with phone infrastructure available }
         publicBadgeEnabled: { type: boolean }
         activeMatchBonusMax: { type: integer, minimum: 0, maximum: 1, description: Configured potential bonus subject to the Match capacity ceiling }
         available: { type: boolean, description: False when disabled, unconfigured or failing closed during a key-version transition }
         verified: { type: boolean }
-        provider: { type: string, enum: [FIREBASE], nullable: true }
+        availableProviders: { type: array, items: { type: string, enum: [FIREBASE, TELEGRAM] }, description: Currently startable providers in server order }
+        provider: { type: string, enum: [FIREBASE, TELEGRAM], nullable: true }
         verifiedAt: { type: string, format: date-time, nullable: true }
         countryCode: { type: string, example: AR, nullable: true }
         lastDigits: { type: string, minLength: 2, maxLength: 2, nullable: true }
@@ -3864,6 +3930,14 @@ components:
         recentAuthenticationRequired: { type: boolean, description: True when replacing or removing requires a recent primary sign-in }
         recentAuthenticationMaxAgeSeconds: { type: integer, format: int64 }
         attemptTtlSeconds: { type: integer, format: int64 }
+    TelegramPhoneAttempt:
+      type: object
+      required: [attemptId, expiresAt, serverTime, authorizationUrl]
+      properties:
+        attemptId: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
+        serverTime: { type: string, format: date-time }
+        authorizationUrl: { type: string, format: uri, description: Server-generated Telegram authorization URL }
     PhoneVerificationAttempt:
       type: object
       required: [attemptId, phoneNumber, countryCode, expiresAt, serverTime]

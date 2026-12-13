@@ -4,8 +4,7 @@ Status: implemented in Backend and Web (PHONE-01-W), **disabled by default, DEV-
 Production refuses to start with it enabled. Hosted DEV functional acceptance with Firebase
 test numbers was recorded on 2026-12-12 (section 10). Native Android implementation is deferred.
 
-Phone verification proves that the owner of a Reals account could complete a phone
-possession challenge for one number. It is **not** an authentication method, identity
+Phone verification accepts a Firebase phone sign-in or a verified Telegram account-associated number. It is **not** an authentication method, identity
 verification, KYC or biometric check, and remains optional throughout matchmaking. Both participants must currently be verified for either saved preference to contribute.
 Unlinking suspends the saved preference. Reverification restores it and replacement preserves it.
 Owner status and completion report `verifiedPhoneRankingBenefitAvailable` when phone verification
@@ -23,7 +22,7 @@ Configuration: `configuration.md#phone-verification`.
   remove it. Replacing or removing an existing association requires recent primary
   authentication. A failed replacement never touches the existing association.
 - A number held by another account is never transferred. The conflict
-  (`PHONE_NUMBER_ALREADY_ASSOCIATED`) is reported only after proof of possession and
+  (`PHONE_NUMBER_ALREADY_ASSOCIATED`) is reported only after acceptable provider evidence and
   never names the other account.
 - Reversible account deletion keeps the number reserved; restoration keeps it;
   finalized deletion releases it.
@@ -47,17 +46,12 @@ such cases is a manual, out-of-band decision.
 | `PhoneVerificationService` | Provider-independent rules: attempts, quotas, freshness, replay, ownership, recent authentication |
 | `PhoneProofVerifier` (interface) | Provider boundary: turns a proof into a `VerifiedPhonePossession` outside any transaction |
 | `FirebasePhoneProofVerifier` | Firebase implementation (profiles `local-firebase`, `dev`, `prod`) |
+| `TelegramPhoneVerifier` | Authorization, attempt bindings, code exchange, RS256 and claim validation (profiles `local-firebase`, `dev`) |
 | `PhoneNumberPolicy` | libphonenumber normalization (shared `ContactPhoneNormalizer`), supported regions, digest (shared `ContactPseudonymizer`) |
 | `PhoneVerificationRepository` | JDBC persistence (`V53__phone_verification.sql`) |
 | `PhoneVerificationConfiguration` | Startup guardrails |
 
-The existing provider boundary is `PhoneProofVerifier` and `VerifiedPhonePossession`
-(provider, number, authentication time, 32-byte event key, provider subject). Telegram is the
-next provider to investigate, not an approved implementation or production provider. Validate
-its proof semantics, freshness, attempt binding and replay resistance before deciding whether
-this boundary needs changes; do not assume equivalence with Firebase phone possession.
-The existing association, privacy and primary-authentication rules remain in force. No generic
-OAuth or multi-provider framework exists.
+Firebase and Telegram use separate proof verifiers. Both return a normalized evidence model containing the provider number, replay key, transient subject and provider-specific time. Firebase uses actual phone authentication time. Telegram uses issuance time and token expiry with an attempt-bound nonce.
 
 ## 3. Authentication isolation (security boundary)
 
@@ -227,14 +221,26 @@ between attempted and verified number, App Check on every request, the token tra
 only in a TLS request body, and Web keeping the secondary session in memory and discarding
 it immediately.
 
+### Telegram verification (DEV / local-firebase)
+
+Telegram evidence is the signed verified number associated with a Telegram account. Current SIM possession is unnecessary. The same number digest, badge, capacity, ranking, replacement, removal and account-deletion rules apply to both providers.
+
+V55 backfills attempt provider as FIREBASE and permits TELEGRAM associations. A Telegram start returns a server-built authorization URL requesting only `openid phone`. The server derives state, nonce and the PKCE S256 verifier independently from a dedicated key, owner and random attempt ID. Rotating this key invalidates outstanding callbacks. Never record the URL, callback query, tokens or provider subject in logs.
+
+Completion validates state and commits one exchange reservation under the owner and attempt locks. A failed or ambiguous exchange consumes that reservation. Refresh status and start a new attempt after reauthentication if needed. No association changes until the final transaction. Superseding, removal and deletion can close a reserved attempt while the server calls the provider. Finalization takes both locks again and checks the attempt, account, key version, primary authentication, signed number and time limits before committing.
+
+Telegram RS256 evidence requires the fixed issuer, exact client audience, subject, matching nonce, expiry and literal boolean verified flag. Signed digits are normalized as international input. Token issuance time must be at least the creation second minus 30 seconds and at most now plus 30 seconds. Expiry, maximum proof age and attempt expiry reject at equality. Firebase continues to validate actual authentication time.
+
+For a coordinated DEV activation, configure the OIDC credentials, dedicated binding key and exact registered redirect from the configuration reference. Candidate hosted URI is `https://reals-web.pages.dev/phone-verification/telegram/callback`. Keep Telegram disabled until the reviewed Web callback and Backend revisions are compatible and deployed. Production requires separate review, provider/privacy assessment and end-to-end QA.
+
 ## 5. Persistence and privacy
 
-Migration `V53__phone_verification.sql`:
+Persistence after V53 and V55:
 
 | Table | Content |
 | --- | --- |
-| `phone_verifications` | `user_id` (PK, FK users), `phone_digest` (32 bytes, `UNIQUE`), `key_version` (FK key state), `provider` (`FIREBASE`), `region_code`, `last_digits` (2 chars), `verified_at` |
-| `phone_verification_attempts` | `id`, `user_id`, `open_owner_id` (`UNIQUE`, equals `user_id` while open), `phone_digest`, `key_version`, `created_at`, `expires_at`, `closed_at`, `outcome` (`COMPLETED`, `SUPERSEDED`, `REMOVED`, `ACCOUNT_DELETED`) |
+| `phone_verifications` | `user_id` (PK, FK users), `phone_digest` (32 bytes, `UNIQUE`), `key_version` (FK key state), `provider` (`FIREBASE` or `TELEGRAM`), `region_code`, `last_digits` (2 chars), `verified_at` |
+| `phone_verification_attempts` | `id`, `user_id`, `provider`, `exchange_reserved`, `open_owner_id` (`UNIQUE`, equals `user_id` while open), `phone_digest`, `key_version`, `created_at`, `expires_at`, `closed_at`, `outcome` (`COMPLETED`, `SUPERSEDED`, `REMOVED`, `ACCOUNT_DELETED`) |
 | `phone_verification_proof_events` | `event_digest` (PK), `retain_until` |
 | `phone_verification_key_state` | single row (`id = 1`) with the HMAC key version all associations use |
 
@@ -298,8 +304,7 @@ held during Firebase calls; everything mutable is revalidated under the lock.
 - Removal closes open attempts (`REMOVED`) under the same lock, so none can restore a
   removed association.
 - Replay across accounts: the proof-event primary key admits one consumer.
-- Every rejection happens before any mutation that must survive; rejected completions roll
-  back completely and leave the previous association untouched.
+- A rejected final transaction rolls back the association and replay event together. Telegram retains its separately committed exchange reservation.
 
 Cleanup: start and completion delete, in bounded batches (`cleanup-batch-size`,
 `FOR UPDATE SKIP LOCKED`), replay records with `retain_until <= now` and attempts with

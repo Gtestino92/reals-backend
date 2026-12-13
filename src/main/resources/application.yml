@@ -206,6 +206,12 @@ shared-contacts:
 # shared-contact identifier). Production refuses to start with it enabled.
 phone-verification:
   enabled: ${PHONE_VERIFICATION_ENABLED:false}
+  firebase-enabled: ${PHONE_VERIFICATION_FIREBASE_ENABLED:true}
+  telegram-enabled: ${PHONE_VERIFICATION_TELEGRAM_ENABLED:false}
+  telegram-client-id: ${PHONE_VERIFICATION_TELEGRAM_CLIENT_ID:}
+  telegram-client-secret: ${PHONE_VERIFICATION_TELEGRAM_CLIENT_SECRET:}
+  telegram-binding-secret: ${PHONE_VERIFICATION_TELEGRAM_BINDING_SECRET:}
+  telegram-redirect-uri: ${PHONE_VERIFICATION_TELEGRAM_REDIRECT_URI:}
   public-badge-enabled: ${PHONE_VERIFICATION_PUBLIC_BADGE_ENABLED:false}
   active-match-bonus-max: ${PHONE_VERIFICATION_ACTIVE_MATCH_BONUS_MAX:0}
   supported-regions: ${PHONE_VERIFICATION_SUPPORTED_REGIONS:AR}

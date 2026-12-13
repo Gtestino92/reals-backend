@@ -4,26 +4,22 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 
-enum class PhoneVerificationProvider { FIREBASE }
+enum class PhoneVerificationProvider { FIREBASE, TELEGRAM }
 
-/**
- * Provider-independent result of a validated phone possession proof. A future provider (for example
- * Telegram) produces the same value; association rules never depend on provider token handling.
- *
- * @property phoneNumber number asserted by the provider; normalized again by the domain service.
- * @property authenticatedAt provider authentication time of the possession event (seconds precision).
- * @property eventKey 32-byte digest identifying the provider authentication event, used as the replay key.
- *   Refreshed tokens of one provider sign-in share it.
- * @property providerSubject provider account identifier, used only to reject primary Reals identities.
- *   Never persisted.
- */
+/** Firebase signs authentication time. Telegram signs token issuance time and an attempt-bound nonce. */
+sealed class PhoneEvidenceTime(val instant: Instant, val provider: PhoneVerificationProvider) {
+    class FirebaseAuthentication(time: Instant) : PhoneEvidenceTime(time, PhoneVerificationProvider.FIREBASE)
+    class TelegramIssuance(time: Instant, val expiresAt: Instant) : PhoneEvidenceTime(time, PhoneVerificationProvider.TELEGRAM)
+}
+
 class VerifiedPhonePossession(
-    val provider: PhoneVerificationProvider,
+    val evidence: PhoneEvidenceTime,
     val phoneNumber: String,
-    val authenticatedAt: Instant,
     val eventKey: ByteArray,
     val providerSubject: String
 ) {
+    val provider get() = evidence.provider
+
     init {
         require(eventKey.size == 32) { "Phone possession event key must be 32 bytes" }
         require(providerSubject.isNotBlank()) { "Phone possession subject is required" }
@@ -43,6 +39,7 @@ data class PrimaryAuthentication(val authTime: Instant?)
 
 data class PhoneVerificationStatus(
     val available: Boolean,
+    val availableProviders: List<PhoneVerificationProvider>,
     val verified: Boolean,
     val provider: PhoneVerificationProvider?,
     val verifiedAt: OffsetDateTime?,
@@ -63,6 +60,13 @@ data class PhoneVerificationAttemptStarted(
     val countryCode: String,
     val expiresAt: OffsetDateTime,
     val serverTime: OffsetDateTime
+)
+
+class TelegramAttemptStarted(
+    val attemptId: UUID,
+    val expiresAt: OffsetDateTime,
+    val serverTime: OffsetDateTime,
+    val authorizationUrl: String
 )
 
 /** Stable, machine-readable phone verification rejection. Messages never contain numbers or tokens. */
