@@ -1,7 +1,8 @@
 # Independent phone number verification (PHONE-01-B)
 
-Status: implemented in the backend, **disabled by default, DEV-only**. Production refuses
-to start with it enabled. Web (PHONE-01-W) and Android are not implemented.
+Status: implemented in Backend and Web (PHONE-01-W), **disabled by default, DEV-only**.
+Production refuses to start with it enabled. Hosted DEV functional acceptance with Firebase
+test numbers was recorded on 2026-12-12 (section 10). Native Android implementation is deferred.
 
 Phone verification proves that the owner of a Reals account could complete a phone
 possession challenge for one number. It is **not** an authentication method, identity
@@ -50,10 +51,13 @@ such cases is a manual, out-of-band decision.
 | `PhoneVerificationRepository` | JDBC persistence (`V53__phone_verification.sql`) |
 | `PhoneVerificationConfiguration` | Startup guardrails |
 
-A future Telegram provider implements `PhoneProofVerifier` and returns the same
-`VerifiedPhonePossession` (provider, number, authentication time, 32-byte event key,
-provider subject). Association rules, persistence and lifecycle do not change. No
-generic OAuth or multi-provider framework exists.
+The existing provider boundary is `PhoneProofVerifier` and `VerifiedPhonePossession`
+(provider, number, authentication time, 32-byte event key, provider subject). Telegram is the
+next provider to investigate, not an approved implementation or production provider. Validate
+its proof semantics, freshness, attempt binding and replay resistance before deciding whether
+this boundary needs changes; do not assume equivalence with Firebase phone possession.
+The existing association, privacy and primary-authentication rules remain in force. No generic
+OAuth or multi-provider framework exists.
 
 ## 3. Authentication isolation (security boundary)
 
@@ -334,9 +338,14 @@ refuses `FIREBASE_AUTH_EMULATOR_HOST` outside local profiles. The Firebase verif
 exists only in `local-firebase`, `dev` and `prod`; elsewhere status reports
 `available=false` and writes return `503 PHONE_VERIFICATION_UNAVAILABLE`.
 
-### DEV activation (manual, not performed by this change)
+### DEV activation (manual runbook)
 
-1. Firebase Console (already done per task brief): Phone provider enabled, Argentina-only
+The flow was activated and exercised in hosted DEV by the 2026-12-12 closure. Retain the
+steps below for future environment setup; they are not a request to reconfigure DEV.
+Current hosted variable values and Firebase console settings are not independently attested
+by that acceptance record.
+
+1. Firebase Console: Phone provider enabled, Argentina-only
    SMS region policy, fictional test numbers and codes configured, daily SMS quota 10.
    Never place test numbers or codes in source code, configuration files or tickets.
 2. Railway DEV variables: `PHONE_VERIFICATION_ENABLED=true`, `SHARED_CONTACTS_ENABLED=true`,
@@ -395,11 +404,21 @@ Automated (see `testing.md`): `PhoneVerificationPostgresIT` (real PostgreSQL),
 `PhoneVerificationConfigurationTest`, `PhoneVerificationDisabledIntegrationTest`. Provider
 calls are mocked; no SMS is sent and no Firebase connectivity is used.
 
-Not tested: real Firebase token validation against the live project, real SMS delivery,
-provider quota enforcement, App Check interaction with the secondary Auth instance, Web
-behavior.
+Hosted DEV acceptance (developer-confirmed, 2026-12-12): verification with Firebase test
+numbers and removal exercised in capacity QA (unverified limit, verified additional capacity,
+restored limit after unlink); ordinary ranking preference and final phone UX accepted, including
+restoration of the saved preference after reverification. This is functional evidence of the
+hosted test-number flow, not independent provider inspection or real-SMS evidence. See the
+[Web QA reference](../../reals-web/docs/testing.md#verified-phone-search-preference) for the
+accepted Web scope and remaining device/accessibility limits.
 
-Manual DEV QA checklist (after Web exists):
+Real SMS delivery, provider quota enforcement, individual live token-validation and secondary
+Auth/App Check edge cases, visible reCAPTCHA challenge, iPhone, accessibility and the individual
+adversarial replay/concurrency scenarios are not established by this acceptance. Production
+activation blockers in section 8 remain unchanged.
+
+Manual DEV QA reference (retain for targeted regression; do not repeat accepted ordinary QA
+solely for documentation reconciliation):
 
 - Verify a test number; status shows `AR` and the last two digits.
 - Replace with another test number after recent sign-in; old number becomes free.
@@ -413,6 +432,10 @@ Manual DEV QA checklist (after Web exists):
   completion and cancellation.
 
 ## 11. Web handoff (PHONE-01-W)
+
+Reference for the implemented Web integration and its Backend-facing requirements, not a pending
+Web implementation task. Web owns its runtime/UX and detailed QA documentation; the canonical
+HTTP contract remains `commons/api.md` and `commons/openapi.yaml`.
 
 ### Secondary Firebase Auth
 
