@@ -229,7 +229,7 @@ V55 backfills attempt provider as FIREBASE and permits TELEGRAM associations. A 
 
 Completion validates state and commits one exchange reservation under the owner and attempt locks. A failed or ambiguous exchange consumes that reservation. Refresh status and start a new attempt after reauthentication if needed. No association changes until the final transaction. Superseding, removal and deletion can close a reserved attempt while the server calls the provider. Finalization takes both locks again and checks the attempt, account, key version, primary authentication, signed number and time limits before committing.
 
-Telegram RS256 evidence requires the fixed issuer, exact client audience, subject, matching nonce, expiry and literal boolean verified flag. Signed digits are normalized as international input. Token issuance time must be at least the creation second minus 30 seconds and at most now plus 30 seconds. Expiry, maximum proof age and attempt expiry reject at equality. Firebase continues to validate actual authentication time.
+Telegram RS256 evidence requires the fixed issuer, exact client audience, subject, matching nonce, expiry and literal boolean verified flag. Signed digits are normalized as international input. Token issuance time must be at least the creation second minus 30 seconds and at most now plus 30 seconds. When present, `nbf` must be an integral Unix timestamp in seconds within the same supported range as `iat` and `exp`, and must be at most now plus 30 seconds (inclusive). Expiry, maximum proof age and attempt expiry reject at equality. Firebase continues to validate actual authentication time.
 
 For a coordinated DEV activation, configure the OIDC credentials, dedicated binding key and exact registered redirect from the configuration reference. Candidate hosted URI is `https://reals-web.pages.dev/phone-verification/telegram/callback`. Keep Telegram disabled until the reviewed Web callback and Backend revisions are compatible and deployed. Production requires separate review, provider/privacy assessment and end-to-end QA.
 
@@ -364,7 +364,19 @@ by that acceptance record.
 Firebase test-number sign-ins produce genuinely signed ID tokens indistinguishable from
 real-SMS tokens. Hosted DEV verifications therefore prove only that the flow works.
 
+### DEV rollback after Telegram activation
+
+V55 is additive for Firebase-only data. Before activation, a pre-Telegram binary is a rollback candidate only after confirming that both the association and attempt tables contain zero TELEGRAM rows and completing the ordinary migration compatibility checks. An attempt can exist before the first successful association.
+
+After activation, keep Telegram-aware Backend and Web versions throughout rollback. Older Backend versions cannot decode a TELEGRAM association in owner status, even with verification disabled, and their Firebase completion path does not check the attempt provider.
+
+1. Disable Telegram starts and completions on every DEV Backend instance with `PHONE_VERIFICATION_TELEGRAM_ENABLED=false`. Keep the global feature, Firebase provider and existing benefit settings at their intended values. Allow requests already running on the previous configuration to finish.
+2. Verify that owner status omits TELEGRAM from `availableProviders` and the compatible Web client stops offering it. Existing Telegram owners should still see their verified association. Discard pending callback state on the client and let outstanding attempts expire or be superseded normally.
+3. Retain V55, provider labels, associations and attempt history. Use a compatible forward fix if more recovery is needed. Reverting to an older binary requires a separately reviewed plan covering both stored associations and attempts.
+
 ### Production activation blockers
+
+Production also requires demonstrated N-1 compatibility across Backend and Web during mixed-version operation and rollback with Telegram associations and pending attempts present. The DEV flag procedure alone does not satisfy that release gate.
 
 Production stays disabled until all of the following are done and reviewed:
 

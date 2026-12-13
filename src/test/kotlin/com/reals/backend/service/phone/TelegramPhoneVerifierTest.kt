@@ -81,7 +81,7 @@ class TelegramPhoneVerifierTest {
         "phone_number_verified" to true
     )
 
-    private fun signed(claims: Map<String, Any>, signer: RSAKey = key, alg: JWSAlgorithm = JWSAlgorithm.RS256, kid: String = key.keyID): String {
+    private fun signed(claims: Map<String, Any?>, signer: RSAKey = key, alg: JWSAlgorithm = JWSAlgorithm.RS256, kid: String = key.keyID): String {
         val token = JWSObject(JWSHeader.Builder(alg).keyID(kid).build(), Payload(mapper.writeValueAsString(claims)))
         token.sign(RSASSASigner(signer))
         return token.serialize()
@@ -90,6 +90,20 @@ class TelegramPhoneVerifierTest {
     private fun exchange(token: String): VerifiedPhonePossession {
         response = mapOf("id_token" to token)
         return verifier.exchange(owner, attempt, "fixture+code")
+    }
+
+    @Test
+    fun optionalNotBeforeUsesBoundedIntegralSecondsAndInclusiveClockTolerance() {
+        exchange(signed(claims()))
+        val boundary = now.plusSeconds(30).epochSecond
+        for (value in listOf(boundary - 1, boundary)) {
+            exchange(signed(claims() + ("nbf" to value)))
+        }
+        for (value in listOf(boundary + 1, null, false, boundary.toString(), boundary - 0.5, 0, 253402300800L)) {
+            assertEquals("PHONE_PROOF_INVALID", assertFailsWith<PhoneVerificationError> {
+                exchange(signed(claims() + ("nbf" to value)))
+            }.code)
+        }
     }
 
     @Test

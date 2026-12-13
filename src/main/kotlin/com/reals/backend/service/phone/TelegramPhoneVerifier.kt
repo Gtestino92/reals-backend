@@ -82,7 +82,9 @@ class TelegramPhoneVerifier(
         val issued = claims.timestamp("iat")
         val expiration = claims.timestamp("exp")
         val now = clock.instant()
-        if (expiration <= issued || issued > now.plusSeconds(30)) invalid()
+        val latestAccepted = now.plusSeconds(30)
+        if (expiration <= issued || issued > latestAccepted) invalid()
+        if (claims.has("nbf") && claims.timestamp("nbf") > latestAccepted) invalid()
         if (now >= expiration || now >= issued.plus(settings.proofMaxAge)) throw PhoneVerificationError.proofStale()
         VerifiedPhonePossession(PhoneEvidenceTime.TelegramIssuance(issued, expiration), "+$phone",
             sha256("telegram-phone|$nonce"), subject)
