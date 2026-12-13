@@ -30,6 +30,7 @@ class PhoneVerificationDisabledIntegrationTest : ControllerIT() {
             .andExpect(hasNoStore())
             .andExpect(jsonPath("$.available").value(false))
             .andExpect(jsonPath("$.publicBadgeEnabled").value(false))
+            .andExpect(jsonPath("$.verifiedPhoneRankingBenefitAvailable").value(false))
             .andExpect(jsonPath("$.activeMatchBonusMax").value(0))
             .andExpect(jsonPath("$.verified").value(false))
         mockMvc.perform(
@@ -54,6 +55,7 @@ class PhoneVerificationDisabledIntegrationTest : ControllerIT() {
         mockMvc.perform(get(BASE).with(authenticatedAs(owner)))
             .andExpect(jsonPath("$.available").value(false))
             .andExpect(jsonPath("$.publicBadgeEnabled").value(false))
+            .andExpect(jsonPath("$.verifiedPhoneRankingBenefitAvailable").value(false))
             .andExpect(jsonPath("$.activeMatchBonusMax").value(0))
             .andExpect(jsonPath("$.verified").value(true))
             .andExpect(jsonPath("$.lastDigits").value("81"))

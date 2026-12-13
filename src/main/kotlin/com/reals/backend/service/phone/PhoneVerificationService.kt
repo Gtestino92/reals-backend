@@ -1,6 +1,7 @@
 package com.reals.backend.service.phone
 
 import com.reals.backend.service.HomeStateInvalidationService
+import com.reals.backend.config.MatchmakingRankingProperties
 import com.reals.backend.config.PhoneVerificationProperties
 import com.reals.backend.config.SharedContactsProperties
 import com.reals.backend.repository.PhoneAssociationRow
@@ -45,6 +46,7 @@ import java.util.UUID
 @Service
 class PhoneVerificationService(
     private val homeInvalidation: HomeStateInvalidationService,
+    private val ranking: MatchmakingRankingProperties,
     private val properties: PhoneVerificationProperties,
     private val sharedContacts: SharedContactsProperties,
     private val repository: PhoneVerificationRepository,
@@ -244,6 +246,7 @@ class PhoneVerificationService(
 
     private fun toStatus(association: PhoneAssociationRow?, available: Boolean) = PhoneVerificationStatus(
         available = available,
+        verifiedPhoneRankingBenefitAvailable = ranking.offersVerifiedPhoneBenefit(available),
         publicBadgeEnabled = available && properties.publicBadgeEnabled,
         activeMatchBonusMax = if (available) properties.activeMatchBonusMax else 0,
         verified = association != null,

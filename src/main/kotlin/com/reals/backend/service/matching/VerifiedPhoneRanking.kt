@@ -1,6 +1,5 @@
 package com.reals.backend.service.matching
 
-import com.reals.backend.config.MatchmakingRankingMode
 import com.reals.backend.config.MatchmakingRankingProperties
 import com.reals.backend.config.VerifiedPhoneRankingMode
 import com.reals.backend.repository.MatchmakingPreferenceRepository
@@ -12,8 +11,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.ln1p
 
 internal fun satisfiedDirections(prefersA: Boolean, prefersB: Boolean, verifiedA: Boolean, verifiedB: Boolean): Int {
-    val forward = if (prefersA && verifiedB) 1 else 0
-    val reverse = if (prefersB && verifiedA) 1 else 0
+    if (!verifiedA || !verifiedB) return 0
+    val forward = if (prefersA) 1 else 0
+    val reverse = if (prefersB) 1 else 0
     return forward + reverse
 }
 
@@ -26,8 +26,7 @@ class VerifiedPhoneRanking(
 ) {
     fun weights(anchor: UUID, partners: List<UUID>): Map<UUID, Double> {
         val mode = config.verifiedPhone.mode
-        if (partners.size < 2 || mode == VerifiedPhoneRankingMode.OFF ||
-            config.mode != MatchmakingRankingMode.PROBABILISTIC_WEIGHTED || !benefits.enabled()) return emptyMap()
+        if (partners.size < 2 || !config.evaluatesVerifiedPhoneRanking() || !benefits.enabled()) return emptyMap()
 
         val start = System.nanoTime()
         val ids = partners + anchor

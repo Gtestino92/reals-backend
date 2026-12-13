@@ -48,6 +48,12 @@ data class MatchmakingRankingProperties(
     val social: SocialRankingProperties = SocialRankingProperties(),
     val affinity: MatchmakingAffinityRankingProperties = MatchmakingAffinityRankingProperties()
 ) {
+    fun evaluatesVerifiedPhoneRanking() = mode == MatchmakingRankingMode.PROBABILISTIC_WEIGHTED &&
+        verifiedPhone.mode != VerifiedPhoneRankingMode.OFF
+
+    fun offersVerifiedPhoneBenefit(phoneAvailable: Boolean) = phoneAvailable &&
+        evaluatesVerifiedPhoneRanking() && verifiedPhone.mode == VerifiedPhoneRankingMode.ACTIVE
+
     init {
         require(mode != MatchmakingRankingMode.LEGACY_EARLY_ACCEPT || verifiedPhone.mode != VerifiedPhoneRankingMode.ACTIVE) {
             "Active verified phone ranking requires probabilistic weighting"

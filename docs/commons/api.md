@@ -901,7 +901,7 @@ Optional, owner-only phone possession verification (not authentication, identity
 verification or KYC). Disabled by default and DEV-only; architecture, security boundary,
 key rotation and the Web handoff are in `../phone-verification.md`.
 
-Owner status and successful completion include `publicBadgeEnabled` and `activeMatchBonusMax`. These describe the available configuration. The maximum is a potential bonus subject to the reliability ceiling. Unavailable benefits return false and zero respectively.
+Owner status and successful completion include `publicBadgeEnabled`, `activeMatchBonusMax` and `verifiedPhoneRankingBenefitAvailable`. The ranking flag requires available phone infrastructure and ACTIVE probabilistic verified-phone ranking, independently of verification and opt-in. These describe the available configuration. The maximum is a potential bonus subject to the reliability ceiling. Unavailable benefits return false for both flags and zero for the capacity bonus.
 
 `ProfileResponse` (owner reads and mutations), bootstrap's nullable profile, `FirstChatResponse.partner`, Home partner summaries, and `VisualProfileResponse` include a required boolean `phoneVerified`. It describes the projected user and is false when the badge is disabled or verification is unavailable. The visual-profile route also serves authorized partners after visual approval. Only this boolean is shared. Ordinary participant and visual reveal checks still apply.
 
@@ -928,6 +928,7 @@ objects with exactly the listed property, at most 8192 bytes.
 {
   "available": true,
   "verified": true,
+  "verifiedPhoneRankingBenefitAvailable": false,
   "publicBadgeEnabled": false,
   "activeMatchBonusMax": 0,
   "provider": "FIREBASE",
@@ -1009,11 +1010,10 @@ Optional additive contract (proposal only, not implemented): an `expired: Boolea
 ## Owner matchmaking preferences
 
 GET and PUT `/api/me/matchmaking-preferences` require the primary authenticated owner and normal
-App Check. Both return a private, no-store JSON object with booleans `verifiedPhonePreferenceAvailable`
+App Check. Both return a private, no-store JSON object with booleans `verifiedPhonePreferenceAvailable`, `ownerPhoneVerified` (current qualifying association)
 and `preferVerifiedPhone`. The latter is the saved setting, initially false. Availability requires
 probabilistic SHADOW or ACTIVE, enabled phone verification, a verifier and compatible key state.
 
-PUT accepts exactly `{"preferVerifiedPhone":true}` or the corresponding false value. Both verified
-and unverified owners can opt in. Missing, extra, duplicate, null or non-boolean fields return 400.
+PUT accepts exactly `{"preferVerifiedPhone":true}` or the corresponding false value. Enabling requires a verified owner. When globally available, enabling without verification returns HTTP 409 `PHONE_VERIFICATION_REQUIRED`. Unlinking suspends the saved preference until reverification. Successful and failed replacements preserve it. Missing, extra, duplicate, null or non-boolean fields return 400.
 Enabling an unavailable preference returns 409 `VERIFIED_PHONE_PREFERENCE_UNAVAILABLE`. Disabling
 remains available. Repeating a valid update returns the authoritative state.

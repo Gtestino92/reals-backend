@@ -5,8 +5,10 @@ to start with it enabled. Web (PHONE-01-W) and Android are not implemented.
 
 Phone verification proves that the owner of a Reals account could complete a phone
 possession challenge for one number. It is **not** an authentication method, identity
-verification, KYC or biometric check, and remains optional throughout matchmaking. A valid association can satisfy another participant's
-private verified-phone preference during probabilistic ranking. Badge and capacity settings are independent.
+verification, KYC or biometric check, and remains optional throughout matchmaking. Both participants must currently be verified for either saved preference to contribute.
+Unlinking suspends the saved preference. Reverification restores it and replacement preserves it.
+Owner status and completion report `verifiedPhoneRankingBenefitAvailable` when phone verification
+is available and verified-phone ranking is ACTIVE, independently of owner status and preference. Badge and capacity settings are independent.
 
 Canonical contract: `commons/api.md#phone-number-verification` and `commons/openapi.yaml`.
 Configuration: `configuration.md#phone-verification`.

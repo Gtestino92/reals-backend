@@ -7,12 +7,17 @@ import com.reals.backend.service.UserService
 import java.time.Clock
 import java.time.OffsetDateTime
 import com.reals.backend.service.exception.*
+import com.reals.backend.service.phone.PhoneVerificationBenefits
 import com.reals.backend.service.phone.PhoneVerificationService
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
-data class MatchmakingPreferenceSettings(val verifiedPhonePreferenceAvailable: Boolean, val preferVerifiedPhone: Boolean)
+data class MatchmakingPreferenceSettings(
+    val verifiedPhonePreferenceAvailable: Boolean,
+    val ownerPhoneVerified: Boolean,
+    val preferVerifiedPhone: Boolean
+)
 
 @Service
 class MatchmakingPreferences(
@@ -21,13 +26,13 @@ class MatchmakingPreferences(
     private val clock: Clock,
     private val preferences: MatchmakingPreferenceRepository,
     private val ranking: MatchmakingRankingProperties,
+    private val benefits: PhoneVerificationBenefits,
     private val phones: PhoneVerificationService
 ) {
-    private fun available() = ranking.mode == MatchmakingRankingMode.PROBABILISTIC_WEIGHTED &&
-        ranking.verifiedPhone.mode != VerifiedPhoneRankingMode.OFF && phones.available()
+    private fun available() = ranking.evaluatesVerifiedPhoneRanking() && phones.available()
 
     @Transactional(readOnly = true)
-    fun get(userId: UUID) = MatchmakingPreferenceSettings(available(), userId in preferences.optedIn(listOf(userId)))
+    fun get(userId: UUID) = MatchmakingPreferenceSettings(available(), benefits.isVerified(userId), userId in preferences.optedIn(listOf(userId)))
 
     @Transactional
     fun update(userId: UUID, enabled: Boolean): MatchmakingPreferenceSettings {
@@ -39,7 +44,11 @@ class MatchmakingPreferences(
         if (enabled && !available) throw DomainConflictException(
             DomainErrorCode.VERIFIED_PHONE_PREFERENCE_UNAVAILABLE, "Verified phone preference is unavailable"
         )
+        val verified = benefits.isVerified(userId)
+        if (enabled && !verified) throw DomainConflictException(
+            DomainErrorCode.PHONE_VERIFICATION_REQUIRED, "Verify your phone to enable this preference"
+        )
         preferences.set(userId, enabled)
-        return MatchmakingPreferenceSettings(available, enabled)
+        return MatchmakingPreferenceSettings(available, verified, enabled)
     }
 }

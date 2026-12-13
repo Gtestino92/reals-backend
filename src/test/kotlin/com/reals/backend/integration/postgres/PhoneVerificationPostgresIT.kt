@@ -107,22 +107,39 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
         assertEquals(0.0, weight(1))
         assertFalse(preferences.get(anchor).preferVerifiedPhone)
         val path = "/api/me/matchmaking-preferences"
+        mvc.perform(get(path).with(principal(anchor))).andExpect(status().isOk)
+            .andExpect(jsonPath("$.verifiedPhonePreferenceAvailable").value(true))
+            .andExpect(jsonPath("$.ownerPhoneVerified").value(false))
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+            .with(principal(anchor)).contentType(MediaType.APPLICATION_JSON).content("""{"preferVerifiedPhone":true}"""))
+            .andExpect(status().isConflict).andExpect(jsonPath("$.code").value("PHONE_VERIFICATION_REQUIRED"))
+        assertTrue(service.status(anchor).verifiedPhoneRankingBenefitAvailable)
+        verify(anchor, numberB)
         repeat(2) {
             mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
                 .with(principal(anchor)).contentType(MediaType.APPLICATION_JSON).content("""{"preferVerifiedPhone":true}"""))
                 .andExpect(status().isOk).andExpect(hasNoStore())
                 .andExpect(jsonPath("$.verifiedPhonePreferenceAvailable").value(true))
+                .andExpect(jsonPath("$.ownerPhoneVerified").value(true))
                 .andExpect(jsonPath("$.preferVerifiedPhone").value(true))
         }
         assertEquals(0.0, weight(2))
         verify(partner, numberA)
-        preferences.update(partner, true)
         assertEquals(kotlin.math.ln1p(0.5), weight(2))
-        verify(anchor, numberB)
+        preferences.update(partner, true)
         assertEquals(2 * kotlin.math.ln1p(0.5), weight(2))
         service.remove(partner, fresh())
-        assertEquals(kotlin.math.ln1p(0.5), weight(2))
+        assertEquals(0.0, weight(2))
+        assertTrue(preferences.get(partner).preferVerifiedPhone)
+        assertFalse(preferences.get(partner).ownerPhoneVerified)
+        assertFailsWith<DomainConflictException> { preferences.update(partner, true) }
+        verify(partner, numberA)
+        assertEquals(2 * kotlin.math.ln1p(0.5), weight(2))
         preferences.update(partner, false)
+        assertEquals(kotlin.math.ln1p(0.5), weight(2))
+        preferences.update(partner, true)
+        service.remove(partner, fresh())
+        assertFalse(preferences.update(partner, false).preferVerifiedPhone)
         assertEquals(0.0, weight(2))
         userService.deleteUser(anchor)
         assertFailsWith<DomainConflictException> { preferences.update(anchor, false) }
@@ -143,6 +160,7 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
         val penalized = participant("Penalized", Gender.MALE, Gender.FEMALE)
         val eligible = listOf(participant("First", Gender.MALE, Gender.FEMALE),
             participant("Second", Gender.MALE, Gender.FEMALE))
+        verify(anchor, "+5491123456784")
         preferences.update(anchor, true)
         verify(incompatible, numberA)
         verify(blocked, numberB)
@@ -172,6 +190,7 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
     ) {
         val anchor = owner()
         val partner = owner()
+        verify(anchor, "+5491123456784")
         preferences.update(anchor, true)
         verify(partner, numberA)
         for (badge in listOf(false, true)) for (capacity in 0..1) {
@@ -184,11 +203,32 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
             assertEquals(kotlin.math.ln1p(0.5), ranking.weights(anchor, listOf(partner, UUID.randomUUID()))[partner])
         }
         service.remove(partner, fresh())
+        service.remove(anchor, fresh())
         jdbcTemplate.update("update phone_verification_key_state set key_version = 2")
         assertFalse(preferences.get(anchor).verifiedPhonePreferenceAvailable)
         assertTrue(preferences.get(anchor).preferVerifiedPhone)
         assertFailsWith<DomainConflictException> { preferences.update(anchor, true) }
         assertFalse(preferences.update(anchor, false).preferVerifiedPhone)
+    }
+
+    @Test
+    fun `removal and preference enablement serialize on the owner`() {
+        val user = owner()
+        verify(user, numberA)
+        val results = runConcurrently(listOf(
+            Callable { service.remove(user, fresh()); false },
+            Callable {
+                try {
+                    preferences.update(user, true).preferVerifiedPhone
+                } catch (e: DomainConflictException) {
+                    assertEquals("PHONE_VERIFICATION_REQUIRED", e.code.name)
+                    false
+                }
+            }
+        ))
+        val settings = preferences.get(user)
+        assertFalse(settings.ownerPhoneVerified)
+        assertEquals(results.last(), settings.preferVerifiedPhone)
     }
 
     private val numberA = "+5491123456781"
@@ -450,6 +490,7 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
     fun `replacement requires recent authentication and failures preserve the existing association`() {
         val user = owner()
         verify(user, numberA)
+        val saved = preferences.update(user, true)
         val original = repository.findAssociation(user)!!
 
         clock.advance(Duration.ofMinutes(30))
@@ -465,7 +506,9 @@ class PhoneVerificationPostgresIT : PostgresITBase() {
         assertCode("PHONE_PROOF_INVALID") { service.complete(user, fresh(), attempt, "broken.token.sig") }
         assertContentEquals(original.phoneDigest, repository.findAssociation(user)!!.phoneDigest)
 
+        assertEquals(saved, preferences.get(user))
         val replaced = service.complete(user, fresh(), attempt, "replace.token.sig")
+        assertEquals(saved, preferences.get(user))
         assertEquals("82", replaced.lastDigits)
         assertContentEquals(contactIdentifier(numberB), repository.findAssociation(user)!!.phoneDigest)
         // The released number can now be verified by another account.

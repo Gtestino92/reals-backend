@@ -7,6 +7,17 @@ import org.junit.jupiter.api.assertThrows
 class MatchmakingRankingPropertiesTest {
 
     @Test
+    fun `phone benefit is offered only for active probabilistic ranking with available infrastructure`() {
+        for (mode in VerifiedPhoneRankingMode.entries) {
+            val config = MatchmakingRankingProperties(mode = MatchmakingRankingMode.PROBABILISTIC_WEIGHTED,
+                verifiedPhone = VerifiedPhoneRankingProperties(mode))
+            assertEquals(mode == VerifiedPhoneRankingMode.ACTIVE, config.offersVerifiedPhoneBenefit(true))
+            assertEquals(false, config.offersVerifiedPhoneBenefit(false))
+        }
+        assertEquals(false, MatchmakingRankingProperties().offersVerifiedPhoneBenefit(true))
+    }
+
+    @Test
     fun `affinity defaults are off and bounded`() {
         val properties = MatchmakingRankingProperties()
 
