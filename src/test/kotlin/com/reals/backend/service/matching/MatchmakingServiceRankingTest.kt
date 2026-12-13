@@ -673,7 +673,7 @@ class MatchmakingServiceRankingTest {
             val ids = listOf(partnerAUserId, partnerBUserId, anchorUserId)
             Mockito.`when`(benefits.enabled()).thenReturn(true)
             Mockito.`when`(preferences.optedIn(ids)).thenReturn(setOf(anchorUserId))
-            Mockito.`when`(benefits.verifiedUsers(ids)).thenReturn(setOf(partnerBUserId))
+            Mockito.`when`(benefits.verifiedUsers(ids)).thenReturn(setOf(anchorUserId, partnerBUserId))
             val ranking = VerifiedPhoneRanking(config, preferences, benefits, SimpleMeterRegistry())
             val candidates = FakeCandidateRepository(listOf(first, second))
             val random = CountingRandomSource(listOf(0.5, 0.5))
@@ -690,7 +690,7 @@ class MatchmakingServiceRankingTest {
     @Test
     fun `direction count is symmetric for every pair state`() {
         // Bit order: A prefers, B prefers, A verified, B verified.
-        val expected = listOf(0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 2)
+        val expected = listOf(0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 2)
         expected.forEachIndexed { mask, count ->
             fun bit(index: Int) = mask and (1 shl index) != 0
             assertEquals(count, satisfiedDirections(bit(3), bit(2), bit(1), bit(0)))
@@ -743,7 +743,7 @@ class MatchmakingServiceRankingTest {
         for (bonus in listOf(0.5, 1.0)) {
             val result = weights(bonus)
             assertEquals(baseline[0] + 2 * kotlin.math.ln1p(bonus), result[0], 1e-6)
-            assertEquals(baseline[1] + kotlin.math.ln1p(bonus), result[1], 1e-6)
+            assertEquals(baseline[1], result[1], 1e-6)
         }
     }
 

@@ -398,11 +398,11 @@ OFF issues zero ranking-specific SQL queries. SHADOW evaluates the same window a
 ## Optional verified-phone preference
 
 After hard eligibility, location and raw compatibility checks, each direction contributes one unit
-when the first participant prefers verified partners and the second holds a current verified association.
+when both participants hold current verified associations and the first participant opted in.
 Count both directions and add `count * ln(1 + relativeBonus)` to the compatibility, reliability,
 affinity and shared-contact log weight. Swapping participants preserves the sum. At the default 0.50,
-zero, one and two satisfied directions multiply the weight by 1, 1.5 and 2.25. An unverified owner
-can receive the one-direction benefit when they opt in and the partner is verified.
+zero, one and two satisfied directions multiply the weight by 1, 1.5 and 2.25. If either participant is unverified, ordinary ranking applies.
+Removing a phone suspends the saved preference until reverification.
 
 OFF and legacy ranking skip these lookups. In probabilistic SHADOW and ACTIVE, a window with at
 least two surviving candidates needs one batched preference query and, if anyone opted in, one

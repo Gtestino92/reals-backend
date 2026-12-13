@@ -543,7 +543,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { description: VERIFIED_PHONE_PREFERENCE_UNAVAILABLE when enabling an unavailable preference }
+        '409': { description: VERIFIED_PHONE_PREFERENCE_UNAVAILABLE when globally unavailable or PHONE_VERIFICATION_REQUIRED when enabling without a verified phone }
   /api/me/notification-preferences:
     get:
       tags: [Me]
@@ -2997,8 +2997,9 @@ components:
           example: true
     MatchmakingPreferenceSettings:
       type: object
-      required: [verifiedPhonePreferenceAvailable, preferVerifiedPhone]
+      required: [verifiedPhonePreferenceAvailable, ownerPhoneVerified, preferVerifiedPhone]
       properties:
+        ownerPhoneVerified: { type: boolean, description: Owner currently holds a qualifying verified phone association }
         verifiedPhonePreferenceAvailable:
           type: boolean
           description: Probabilistic SHADOW or ACTIVE with phone verification available
@@ -3848,8 +3849,9 @@ components:
         defaultRegion: { type: string, nullable: true, minLength: 2, maxLength: 2, description: ISO 3166-1 alpha-2 dialing region for national input }
     PhoneVerificationStatus:
       type: object
-      required: [publicBadgeEnabled, activeMatchBonusMax, available, verified, supportedCountries, recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds, attemptTtlSeconds]
+      required: [verifiedPhoneRankingBenefitAvailable, publicBadgeEnabled, activeMatchBonusMax, available, verified, supportedCountries, recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds, attemptTtlSeconds]
       properties:
+        verifiedPhoneRankingBenefitAvailable: { type: boolean, description: ACTIVE probabilistic verified-phone ranking with phone infrastructure available }
         publicBadgeEnabled: { type: boolean }
         activeMatchBonusMax: { type: integer, minimum: 0, maximum: 1, description: Configured potential bonus subject to the Match capacity ceiling }
         available: { type: boolean, description: False when disabled, unconfigured or failing closed during a key-version transition }
