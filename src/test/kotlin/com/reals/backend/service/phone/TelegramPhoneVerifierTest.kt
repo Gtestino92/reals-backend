@@ -46,6 +46,8 @@ class TelegramPhoneVerifierTest {
     private val params = form(url.rawQuery)
     private var jwks = listOf(key)
     private var keyRequests = 0
+    private var tokenStatus = 200
+    private var jwksStatus = 200
     private var response = emptyMap<String, Any>()
     private var tokenRequest: HttpRequest? = null
 
@@ -65,7 +67,7 @@ class TelegramPhoneVerifierTest {
             }
             @Suppress("UNCHECKED_CAST")
             val result = Mockito.mock(HttpResponse::class.java) as HttpResponse<ByteArray>
-            Mockito.doReturn(200).`when`(result).statusCode()
+            Mockito.doReturn(if (request.uri().path == "/token") tokenStatus else jwksStatus).`when`(result).statusCode()
             Mockito.doReturn(mapper.writeValueAsBytes(payload)).`when`(result).body()
             result
         }.`when`(http).send(Mockito.any(HttpRequest::class.java) ?: HttpRequest.newBuilder(url).build())
@@ -174,6 +176,37 @@ class TelegramPhoneVerifierTest {
         instant = instant.plusSeconds(30)
         exchange(rotated)
         assertFailsWith<PhoneVerificationError> { exchange(signed(claims())) }
+        assertEquals(2, keyRequests)
+    }
+
+    @Test
+    fun providerFailuresPreserveErrorMappingAndJwksRefreshCooldown() {
+        for (status in listOf(401, 429, 500, 503)) {
+            tokenStatus = status
+            assertEquals("PHONE_VERIFICATION_PROVIDER_UNAVAILABLE", assertFailsWith<PhoneVerificationError> {
+                exchange(signed(claims()))
+            }.code)
+        }
+        for (status in listOf(400, 403)) {
+            tokenStatus = status
+            assertEquals("PHONE_PROOF_INVALID", assertFailsWith<PhoneVerificationError> {
+                exchange(signed(claims()))
+            }.code)
+        }
+        assertEquals(0, keyRequests)
+        tokenStatus = 200
+        jwksStatus = 503
+        assertEquals("PHONE_VERIFICATION_PROVIDER_UNAVAILABLE", assertFailsWith<PhoneVerificationError> {
+            exchange(signed(claims()))
+        }.code)
+        assertEquals(1, keyRequests)
+        jwksStatus = 200
+        assertEquals("PHONE_VERIFICATION_PROVIDER_UNAVAILABLE", assertFailsWith<PhoneVerificationError> {
+            exchange(signed(claims()))
+        }.code)
+        assertEquals(1, keyRequests)
+        instant = instant.plusSeconds(30)
+        exchange(signed(claims()))
         assertEquals(2, keyRequests)
     }
 

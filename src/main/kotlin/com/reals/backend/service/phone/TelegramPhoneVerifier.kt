@@ -5,6 +5,7 @@ import com.nimbusds.jose.crypto.RSASSAVerifier
 import com.nimbusds.jose.jwk.RSAKey
 import com.nimbusds.jwt.SignedJWT
 import com.reals.backend.config.PhoneVerificationProperties
+import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component
 import tools.jackson.databind.DeserializationFeature
@@ -28,6 +29,7 @@ class TelegramPhoneVerifier(
     private val clock: Clock,
     mapper: ObjectMapper
 ) {
+    private val logger = LoggerFactory.getLogger(javaClass)
     private val reader = mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
         .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
     private var keys = emptyMap<String, RSAKey>()
@@ -61,8 +63,16 @@ class TelegramPhoneVerifier(
         val response = http.send(request)
         if (response.statusCode() in listOf(400, 403)) throw PhoneVerificationError.proofInvalid()
         if (response.statusCode() != 200) throw PhoneVerificationError.providerUnavailable()
-        val payload = try { reader.readTree(response.body()) } catch (_: Exception) { throw PhoneVerificationError.providerUnavailable() }
-        if (payload == null || !payload.isObject) throw PhoneVerificationError.providerUnavailable()
+        val payload = try {
+            reader.readTree(response.body())
+        } catch (e: Exception) {
+            logger.warn("Telegram provider invalid response stage=token_exchange reason=json_parse exceptionType={}", e.javaClass.simpleName)
+            throw PhoneVerificationError.providerUnavailable()
+        }
+        if (payload == null || !payload.isObject) {
+            logger.warn("Telegram provider invalid response stage=token_exchange reason=not_object")
+            throw PhoneVerificationError.providerUnavailable()
+        }
         if (payload.has("error")) throw PhoneVerificationError.proofInvalid()
         return validate(payload.string("id_token", 16384), binding("nonce", owner, attempt))
     }
@@ -99,7 +109,10 @@ class TelegramPhoneVerifier(
         val now = clock.instant()
         if (now < expires) keys[kid]?.let { return it }
         if (now < nextRefresh) {
-            if (now >= expires) throw PhoneVerificationError.providerUnavailable()
+            if (now >= expires) {
+                logger.warn("Telegram provider unavailable stage=jwks reason=refresh_cooldown")
+                throw PhoneVerificationError.providerUnavailable()
+            }
             invalid()
         }
         nextRefresh = now.plusSeconds(30)
@@ -119,7 +132,8 @@ class TelegramPhoneVerifier(
                     require(put(requireNotNull(key.keyID), key) == null)
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logger.warn("Telegram provider invalid response stage=jwks reason=invalid_key_set exceptionType={}", e.javaClass.simpleName)
             throw PhoneVerificationError.providerUnavailable()
         }
         expires = now.plusSeconds(300)
