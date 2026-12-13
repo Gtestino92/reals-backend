@@ -11,6 +11,7 @@ import com.reals.backend.config.PhoneVerificationProperties
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
 import tools.jackson.databind.ObjectMapper
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.URLDecoder
 import java.net.http.HttpRequest
@@ -22,6 +23,8 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Base64
 import java.util.UUID
+import java.util.zip.GZIPOutputStream
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -208,6 +211,78 @@ class TelegramPhoneVerifierTest {
         instant = instant.plusSeconds(30)
         exchange(signed(claims()))
         assertEquals(2, keyRequests)
+    }
+
+    @Test
+    fun transportDecodesGzipWithIndependentWireAndDecodedLimits() {
+        fun gzip(bytes: ByteArray): ByteArray {
+            val output = ByteArrayOutputStream()
+            GZIPOutputStream(output).use { it.write(bytes) }
+            return output.toByteArray()
+        }
+        val json = """{"keys":[]}""".toByteArray(Charsets.UTF_8)
+        val compressed = gzip(json)
+        val limit = 64 * 1024
+        val exact = ByteArray(limit) { 65 }
+        val oversized = ByteArray(limit + 1) { 65 }
+        val corrupt = compressed.copyOf().apply {
+            this[size - 8] = (this[size - 8].toInt() xor 1).toByte()
+        }
+        val wireLarge = gzip(ByteArray(limit).also { java.util.Random(1L).nextBytes(it) })
+        assertTrue(wireLarge.size > limit)
+
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        fun respond(path: String, body: ByteArray, vararg encodings: String, status: Int = 200) {
+            server.createContext("/$path") { exchange ->
+                exchange.use {
+                    encodings.forEach { encoding -> it.responseHeaders.add("Content-Encoding", encoding) }
+                    it.sendResponseHeaders(status, body.size.toLong())
+                    runCatching { it.responseBody.write(body) }
+                }
+            }
+        }
+        respond("plain", json)
+        respond("identity", json, "identity")
+        respond("gzip", compressed, "gzip")
+        respond("gzip-case", compressed, "GZIP")
+        respond("plain-exact", exact)
+        respond("gzip-exact", gzip(exact), "gzip")
+        respond("gzip-members", gzip(json) + gzip(json), "gzip")
+        respond("gzip-too-large", gzip(oversized), "gzip")
+        respond("gzip-members-too-large", gzip(exact) + gzip(byteArrayOf(65)), "gzip")
+        respond("wire-too-large", wireLarge, "gzip")
+        respond("corrupt", corrupt, "gzip")
+        respond("truncated", compressed.copyOf(compressed.size - 1), "gzip")
+        respond("wrong-format", json, "gzip")
+        respond("unsupported", compressed, "br")
+        respond("stacked", compressed, "gzip, identity")
+        respond("multiple", compressed, "gzip", "identity")
+        respond("provider-error", json, "br", status = 400)
+
+        server.start()
+        try {
+            val transport = TelegramProviderHttp()
+            fun request(path: String) = HttpRequest.newBuilder(
+                URI.create("http://127.0.0.1:${server.address.port}/$path")
+            ).build()
+            for (path in listOf("plain", "identity", "gzip", "gzip-case")) {
+                assertContentEquals(json, transport.send(request(path)).body(), path)
+            }
+            for (path in listOf("plain-exact", "gzip-exact")) {
+                assertContentEquals(exact, transport.send(request(path)).body(), path)
+            }
+            assertContentEquals(json + json, transport.send(request("gzip-members")).body())
+            for (path in listOf("gzip-too-large", "gzip-members-too-large", "wire-too-large", "corrupt",
+                "truncated", "wrong-format", "unsupported", "stacked", "multiple")) {
+                assertEquals("PHONE_VERIFICATION_PROVIDER_UNAVAILABLE", assertFailsWith<PhoneVerificationError>(path) {
+                    transport.send(request(path))
+                }.code, path)
+            }
+            // Error bodies are not parsed; preserve status-based mapping in the verifier.
+            assertEquals(400, transport.send(request("provider-error")).statusCode())
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test
