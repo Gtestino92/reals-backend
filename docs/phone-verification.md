@@ -51,6 +51,15 @@ such cases is a manual, out-of-band decision.
 | `PhoneVerificationRepository` | JDBC persistence (`V53__phone_verification.sql`) |
 | `PhoneVerificationConfiguration` | Startup guardrails |
 
+Telegram provider HTTP responses are limited to 64 KiB on the wire. Successful
+responses support absent/identity encoding and a single gzip encoding; decoded
+content is also limited to 64 KiB (including concatenated gzip members). Invalid
+gzip data, unsupported or stacked encodings and either size overflow fail closed
+as provider unavailable. Non-200 bodies remain wire-bounded and are not decoded
+or interpreted. The existing five-second response wait includes decoding, and
+signature and claim validation are unchanged. Diagnostics omit response bodies,
+tokens, numbers and credentials.
+
 Firebase and Telegram use separate proof verifiers. Both return a normalized evidence model containing the provider number, replay key, transient subject and provider-specific time. Firebase uses actual phone authentication time. Telegram uses issuance time and token expiry with an attempt-bound nonce.
 
 ## 3. Authentication isolation (security boundary)
