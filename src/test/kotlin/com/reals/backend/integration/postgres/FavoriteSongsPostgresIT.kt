@@ -93,6 +93,44 @@ class FavoriteSongsPostgresIT : PostgresITBase() {
     }
 
     @Test
+    fun mixedSearchCachesFirstTenEligibleInSearchOrder() {
+        val owner = createActiveProfile("ordered@example.invalid", "Music", Gender.OTHER, setOf(Gender.OTHER))
+        val candidates = (1..25).map { first.copy(videoId = it.toString().padStart(11, '0')) }
+        val ids = candidates.map { it.videoId }
+        val eligible = candidates.filterIndexed { index, _ -> index % 2 == 1 }
+        doReturn(true).`when`(provider).enabled
+        doReturn(ids).`when`(provider).search("ordered music")
+        doReturn(eligible.reversed().associateBy { it.videoId }).`when`(provider).videos(ids)
+        repeat(2) { assertEquals(eligible.take(10), songs.search(owner, "ordered music")) }
+        verify(provider, times(1)).search("ordered music")
+        verify(provider, times(1)).videos(ids)
+    }
+
+    @Test
+    fun ineligibleReplacementAndOrdinaryRefresh() {
+        val owner = createActiveProfile("duration@example.invalid", "Music", Gender.OTHER, setOf(Gender.OTHER))
+        doReturn(true).`when`(provider).enabled
+        doReturn(mapOf(first.videoId to first)).`when`(provider).videos(listOf(first.videoId))
+        songs.save(owner, first.videoId)
+        doReturn(emptyMap<String, Song>()).`when`(provider).videos(listOf(second.videoId))
+        val resolve = assertFailsWith<MusicError> { songs.resolve(owner, second.watchUrl) }
+        val save = assertFailsWith<MusicError> { songs.save(owner, second.videoId) }
+        for (error in listOf(resolve, save)) {
+            assertEquals(422, error.status)
+            assertEquals("SONG_UNAVAILABLE", error.code)
+        }
+        assertEquals(first, songs.status(owner).favoriteSong)
+        val job = MusicMaintenance(jdbcTemplate, provider, budget, java.time.Clock.systemUTC())
+        jdbcTemplate.update("update favorite_song set validated_at=current_timestamp - interval '8 days'")
+        doThrow(MusicError(503, "MUSIC_PROVIDER_UNAVAILABLE")).`when`(provider).videos(listOf(first.videoId))
+        assertFailsWith<MusicError> { job.maintain() }
+        assertEquals(first, songs.status(owner).favoriteSong)
+        doReturn(emptyMap<String, Song>()).`when`(provider).videos(listOf(first.videoId))
+        job.maintain()
+        assertNull(songs.status(owner).favoriteSong)
+    }
+
+    @Test
     fun removalWinsDuringLookup() {
         val owner = createActiveProfile("race@example.invalid", "Music", Gender.OTHER, setOf(Gender.OTHER))
         doReturn(true).`when`(provider).enabled

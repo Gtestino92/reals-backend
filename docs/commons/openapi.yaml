@@ -39,6 +39,7 @@ paths:
     put:
       tags: [Profiles]
       summary: Validate and replace own favorite song
+      description: Revalidates category 10 and duration (30 through 1500 seconds inclusive). Ineligible videos return 422 SONG_UNAVAILABLE. Missing or malformed duration on otherwise eligible videos returns 503 MUSIC_PROVIDER_UNAVAILABLE.
       requestBody:
         required: true
         content:
@@ -67,6 +68,7 @@ paths:
     post:
       tags: [Profiles]
       summary: Search public music videos
+      description: Returns up to ten eligible category 10 videos in search order, with duration from 30 through 1500 seconds inclusive. Malformed or missing duration on otherwise eligible videos returns 503 MUSIC_PROVIDER_UNAVAILABLE.
       requestBody:
         required: true
         content:
@@ -89,6 +91,7 @@ paths:
     post:
       tags: [Profiles]
       summary: Resolve a YouTube video link
+      description: Uses the same eligibility and 422/503 semantics as saving a favorite song.
       requestBody:
         required: true
         content:

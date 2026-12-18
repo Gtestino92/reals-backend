@@ -10,8 +10,10 @@ class MusicProviderTest {
 
     class Transport(var status: Int = 200, var body: String = "") : YouTubeTransport() {
         var calls = 0
+        var lastParams = ""
         override fun get(path: String, params: String, key: String): Pair<Int, ByteArray> {
             calls++
+            lastParams = params
             return status to body.toByteArray()
         }
     }
@@ -35,10 +37,11 @@ class MusicProviderTest {
             assertFailsWith<MusicError> { videoFromUrl(url) }
     }
 
+    private val valid get() =
+        """{"items":[{"id":"$id","snippet":{"title":"Original","channelTitle":"Channel","categoryId":"10","liveBroadcastContent":"none"},"status":{"privacyStatus":"public","uploadStatus":"processed","embeddable":false},"contentDetails":{"duration":"PT3M","contentRating":{}}}]}"""
+
     @Test
     fun eligibility() {
-        val valid =
-            """{"items":[{"id":"$id","snippet":{"title":"Original","channelTitle":"Channel","categoryId":"10","liveBroadcastContent":"none"},"status":{"privacyStatus":"public","uploadStatus":"processed","embeddable":false},"contentDetails":{"contentRating":{}}}]}"""
         http.body = valid
         assertEquals(Song(id, "Original", "Channel", false), provider.videos(listOf(id))[id])
         for ((a, b) in listOf(
@@ -48,6 +51,35 @@ class MusicProviderTest {
             http.body = valid.replace(a, b)
             assertTrue(provider.videos(listOf(id)).isEmpty())
         }
+    }
+
+    @Test
+    fun durationEligibility() {
+        for (duration in listOf("PT30S", "PT31S", "PT24M59S", "PT1500S", "PT0H25M", "PT30.1S")) {
+            http.body = valid.replace("PT3M", duration)
+            assertTrue(id in provider.videos(listOf(id)), duration)
+        }
+        for (duration in listOf("PT0S", "PT29S", "PT29.999S", "PT1500.001S", "PT1501S", "PT1H", "P1D")) {
+            http.body = valid.replace("PT3M", duration)
+            assertTrue(provider.videos(listOf(id)).isEmpty(), duration)
+        }
+        for (body in listOf(valid.replace("PT3M", "bad"), valid.replace("PT3M", "PT-1S"),
+            valid.replace("PT3M", "P999999999999999999999D"), valid.replace(""""duration":"PT3M",""", ""))) {
+            http.body = body
+            assertEquals("MUSIC_PROVIDER_UNAVAILABLE", assertFailsWith<MusicError> { provider.videos(listOf(id)) }.code)
+        }
+        http.body = valid.replace("PT3M", "bad").replace("none", "live")
+        assertTrue(provider.videos(listOf(id)).isEmpty())
+    }
+
+    @Test
+    fun searchCandidateBound() {
+        val ids = (1..26).map { it.toString().padStart(11, '0') }
+        val items = ids.joinToString(",") { """{"id":{"videoId":"$it"}}""" }
+        http.body = """{"items":[$items],"nextPageToken":"unused"}"""
+        assertEquals(ids.take(25), provider.search("example"))
+        assertTrue("maxResults=25&" in http.lastParams)
+        assertEquals(1, http.calls)
     }
 
     @Test

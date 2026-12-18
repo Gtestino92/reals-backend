@@ -71,7 +71,7 @@ class FavoriteSongs(
         return cache.getIfPresent(query) ?: budget.call(true, owner) {
             val ids = provider.search(query)
             val songs = if (ids.isEmpty()) emptyMap() else budget.call(false, null) { provider.videos(ids) }
-            ids.mapNotNull(songs::get).also { cache.put(query, it) }
+            ids.mapNotNull(songs::get).take(10).also { cache.put(query, it) }
         }
     }
 
