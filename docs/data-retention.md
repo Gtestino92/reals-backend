@@ -150,3 +150,7 @@ by Google outside Reals' deletion flow; see `phone-verification.md#9-provider-da
 `user_matchmaking_preferences` stores the account ID and saved boolean. Requesting deletion retains
 the row through recovery. Reactivation restores access, and finalization removes the row under the
 account lock. Physical account deletion also cascades. Ranking reads current values per window.
+
+## Favorite song retention
+
+With scheduling active, the ShedLock musicMetadata job runs every five minutes by default (`music.maintenance-delay-ms`). Each pass purges up to 500 rows aged at least 29 days, including when music is disabled, and refreshes up to 50 selections aged at least seven days in oldest-first order. Transient provider failures preserve the original validation time. Definitive ineligibility or removal clears the selection. Reads suppress data at 30 days even during catch-up after downtime. Owners can reselect after purge. Account deletion requests clear the song immediately and recovery does not restore it. Quota counters contain day, bucket, counts and a short lease, with user-scoped buckets retained through the following Pacific day. Queries and pasted links are never persisted.
