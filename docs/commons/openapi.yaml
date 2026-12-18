@@ -3019,8 +3019,13 @@ components:
       required: [enabled, searchAvailable, favoriteSong]
       properties:
         enabled: { type: boolean }
-        searchAvailable: { type: boolean }
-        searchUnavailableReason: { type: string, nullable: true }
+        searchAvailable:
+          type: boolean
+          description: Advisory permission to submit a search, including cache-only searches.
+        searchUnavailableReason:
+          type: string
+          nullable: true
+          description: Reason upstream search is unavailable. MUSIC_DAILY_LIMIT with searchAvailable true permits cache hits only.
         retryAt: { type: string, format: date-time, nullable: true }
         favoriteSong:
           nullable: true

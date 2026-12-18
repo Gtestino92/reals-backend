@@ -43,8 +43,9 @@ class FavoriteSongs(
         return profile.id
     }
 
-    fun visible(id: UUID): Song? {
-        if (!provider.enabled) return null
+    fun visible(id: UUID): Song? = if (provider.enabled) freshSelection(id) else null
+
+    private fun freshSelection(id: UUID): Song? {
         return db.query("select * from favorite_song where profile_id=? and validated_at>?", { rs, _ ->
             Song(
                 rs.getString("video_id"),
@@ -58,7 +59,8 @@ class FavoriteSongs(
     fun status(owner: UUID): SongStatus {
         val id = profile(owner)
         val reason = if (provider.enabled) budget.unavailable(owner) else MusicError(503, "MUSIC_DISABLED")
-        return SongStatus(provider.enabled, reason == null, reason?.code, reason?.retryAt, visible(id))
+        val searchAvailable = provider.enabled && (reason == null || cache.asMap().keys.iterator().hasNext())
+        return SongStatus(provider.enabled, searchAvailable, reason?.code, reason?.retryAt, freshSelection(id))
     }
 
     fun search(owner: UUID, input: String): List<Song> {

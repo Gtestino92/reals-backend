@@ -54,6 +54,45 @@ class FavoriteSongsPostgresIT : PostgresITBase() {
     }
 
     @Test
+    fun disabledOwnerCanSeeAndRemoveFreshSelection() {
+        val owner = createActiveProfile("disabled@example.invalid", "Music", Gender.OTHER, setOf(Gender.OTHER))
+        val profileId = profileService.findByUserId(owner)!!.id
+        doReturn(true).`when`(provider).enabled
+        doReturn(mapOf(first.videoId to first)).`when`(provider).videos(listOf(first.videoId))
+        songs.save(owner, first.videoId)
+        doReturn(false).`when`(provider).enabled
+        val status = songs.status(owner)
+        assertFalse(status.searchAvailable)
+        assertEquals(first, status.favoriteSong)
+        assertNull(songs.visible(profileId))
+        songs.remove(owner)
+        assertNull(songs.status(owner).favoriteSong)
+        verify(provider, times(1)).videos(listOf(first.videoId))
+    }
+
+    @Test
+    fun cachedSearchSurvivesSearchQuotaExhaustion() {
+        val owner = createActiveProfile("cache@example.invalid", "Music", Gender.OTHER, setOf(Gender.OTHER))
+        doReturn(true).`when`(provider).enabled
+        doReturn(listOf(first.videoId)).`when`(provider).search("cached song")
+        doReturn(mapOf(first.videoId to first)).`when`(provider).videos(listOf(first.videoId))
+        assertEquals(listOf(first), songs.search(owner, "cached song"))
+        repeat(4) { budget.call(true, owner) {} }
+        val status = songs.status(owner)
+        assertTrue(status.searchAvailable)
+        assertEquals("MUSIC_DAILY_LIMIT", status.searchUnavailableReason)
+        assertNotNull(status.retryAt)
+        assertEquals(listOf(first), songs.search(owner, "cached  song"))
+        val miss = assertFailsWith<MusicError> { songs.search(owner, "uncached song") }
+        assertEquals(429, miss.status)
+        assertEquals(status.retryAt, miss.retryAt)
+        verify(provider, never()).search("uncached song")
+        verify(provider, times(1)).search("cached song")
+        verify(provider, times(1)).videos(listOf(first.videoId))
+        assertEquals(first, songs.resolve(owner, first.watchUrl))
+    }
+
+    @Test
     fun removalWinsDuringLookup() {
         val owner = createActiveProfile("race@example.invalid", "Music", Gender.OTHER, setOf(Gender.OTHER))
         doReturn(true).`when`(provider).enabled
