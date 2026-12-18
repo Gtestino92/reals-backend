@@ -13,7 +13,7 @@ import org.springframework.http.MediaType
 @org.springframework.test.context.TestPropertySource(
     properties = [
         "legal.documents[0].type=TERMS_OF_USE",
-        "legal.documents[0].version=music-test",
+        "legal.documents[0].version=2026-07-01-test",
         "legal.documents[0].url=https://example.invalid/terms",
         "legal.documents[0].content-sha256=ff9fe114707d5bc600e3e7be9f48060f6507215784d6b6357f89317c0b965405",
         "legal.documents[0].required-action=ACCEPTED"
@@ -38,7 +38,7 @@ class FavoriteSongControllerIntegrationTest : ControllerIT() {
         doReturn(true).`when`(provider).enabled
         doReturn(mapOf(song.videoId to song)).`when`(provider).videos(listOf(song.videoId))
         legal.recordAction(
-            setup.userBId, com.reals.backend.domain.LegalDocumentType.TERMS_OF_USE, "music-test",
+            setup.userBId, com.reals.backend.domain.LegalDocumentType.TERMS_OF_USE, "2026-07-01-test",
             com.reals.backend.domain.LegalDocumentAction.ACCEPTED
         )
         mockMvc.perform(
@@ -74,7 +74,7 @@ class FavoriteSongControllerIntegrationTest : ControllerIT() {
         }
         mockMvc.perform(delete(path).with(authenticatedAs(setup.userAId))).andExpect(status().isNoContent)
         legal.recordAction(
-            setup.userAId, com.reals.backend.domain.LegalDocumentType.TERMS_OF_USE, "music-test",
+            setup.userAId, com.reals.backend.domain.LegalDocumentType.TERMS_OF_USE, "2026-07-01-test",
             com.reals.backend.domain.LegalDocumentAction.ACCEPTED
         )
         mockMvc.perform(
