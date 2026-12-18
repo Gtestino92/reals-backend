@@ -18,6 +18,7 @@ import java.util.UUID
 @Service
 @Transactional
 class AccountDeletionImmediateCleanupService(
+    private val songs: com.reals.backend.service.music.FavoriteSongs,
     private val contacts: SharedContactRepository,
     private val matchmakingQueueRepository: MatchmakingQueueRepository,
     private val activeEngagementLockRepository: ActiveEngagementLockRepository,
@@ -30,6 +31,7 @@ class AccountDeletionImmediateCleanupService(
 ) {
 
     fun deleteEphemeralOperationalData(userId: UUID) {
+        songs.clearForDeletion(userId)
         contacts.deleteAccountData(userId)
         matchmakingQueueRepository.deleteByUserId(userId)
         activeEngagementLockRepository.deleteByUserId(userId)

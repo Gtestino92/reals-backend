@@ -216,7 +216,7 @@ class MatchControllerIntegrationTest : ControllerIT() {
 
         val expectedFields = setOf(
             "phoneVerified", "profileId", "displayName", "age", "bio", "city", "countryCode", "photos",
-            "profileQuestions", "affinityIndicators", "myPersonalMessageSubmitted",
+            "profileQuestions", "favoriteSong", "affinityIndicators", "myPersonalMessageSubmitted",
             "partnerPersonalMessageSubmitted", "partnerPersonalMessageRead",
             "decisionRequiresPartnerPersonalMessageRead", "visualExpiresAt"
         )

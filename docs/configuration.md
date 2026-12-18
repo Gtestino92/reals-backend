@@ -1229,3 +1229,7 @@ SHADOW enables opt-in and measures the prospective bonus. ACTIVE applies the bon
 probabilistic ranking for evaluation and the existing DEV phone-verification safeguards. ACTIVE
 with LEGACY_EARLY_ACCEPT fails startup. To roll back, set the mode to OFF and restart all instances.
 Saved values survive rollback and owners can still opt out.
+
+## Favorite song
+
+`MUSIC_ENABLED` defaults to false in every environment. Enabling requires server-only `YOUTUBE_API_KEY`. Activation requires owner approval, reviewed legal notices and real provider QA. One project budget serves one enabled environment. Partition allowances before sharing a project. Daily defaults for `music.search-daily`, `music.user-search-daily`, `music.metadata-daily` and `music.user-metadata-daily` are 90, 5, 9000 and 60. PostgreSQL serializes reservations before outbound calls, including failures. Days reset at America/Los_Angeles midnight. A per-user search lease prevents overlapping searches. A bounded per-instance exact-query cache holds up to 500 searches for 24 hours. Search exhaustion leaves direct resolution available while metadata quota remains.

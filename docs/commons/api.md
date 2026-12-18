@@ -1025,3 +1025,11 @@ probabilistic SHADOW or ACTIVE, enabled phone verification, a verifier and compa
 PUT accepts exactly `{"preferVerifiedPhone":true}` or the corresponding false value. Enabling requires a verified owner. When globally available, enabling without verification returns HTTP 409 `PHONE_VERIFICATION_REQUIRED`. Unlinking suspends the saved preference until reverification. Successful and failed replacements preserve it. Missing, extra, duplicate, null or non-boolean fields return 400.
 Enabling an unavailable preference returns 409 `VERIFIED_PHONE_PREFERENCE_UNAVAILABLE`. Disabling
 remains available. Repeating a valid update returns the authoritative state.
+
+## Favorite song
+
+The authenticated owner of a DRAFT or ACTIVE profile can use `/api/me/profile/favorite-song`. GET returns enabled, searchAvailable, searchUnavailableReason, retryAt and favoriteSong. Availability is advisory. POST `/search` accepts a single query of 2–100 characters on submit and returns up to ten results. POST `/resolve` accepts a single url of up to 2048 characters. HTTP and HTTPS watch links on youtube.com, www.youtube.com, m.youtube.com and music.youtube.com, shorts on those hosts and youtu.be links normalize to a canonical watch URL. PUT accepts only videoId and returns the validated song. Search, resolve and save require current legal compliance. DELETE returns 204 even when already clear or disabled.
+
+Resolve, save and search results use the same Song shape. videoId, original title, channelTitle, thumbnailUrl, watchUrl and advisory embeddable are public. Playback availability can vary. The guarded visual-profile endpoint adds nullable favoriteSong. Ordinary profile, Home and First Chat payloads exclude it.
+
+Malformed requests return 400, missing profiles 404, inactive accounts 403, inactive profiles and competing edits 409, missing or ineligible videos 422. Quota exhaustion and rate limits return 429 with Retry-After. Known daily limits include retryAt at the next Pacific midnight. Disabled, timeout and upstream failure return 503. Search availability and direct resolution use separate search and metadata budgets.

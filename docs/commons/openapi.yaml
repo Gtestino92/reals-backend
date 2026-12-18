@@ -24,6 +24,89 @@ tags:
   - name: Connections
   - name: Admin
 paths:
+  /api/me/profile/favorite-song:
+    get:
+      tags: [Profiles]
+      summary: Read own favorite song and search availability
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteSongStatus'
+        default: { description: See favorite song errors in commons/api.md }
+    put:
+      tags: [Profiles]
+      summary: Validate and replace own favorite song
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [videoId]
+              properties:
+                videoId: { type: string, pattern: '^[A-Za-z0-9_-]{11}$' }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Song'
+        default: { description: See favorite song errors in commons/api.md }
+    delete:
+      tags: [Profiles]
+      summary: Clear own favorite song
+      responses:
+        '204': { description: Cleared }
+        default: { description: See favorite song errors in commons/api.md }
+  /api/me/profile/favorite-song/search:
+    post:
+      tags: [Profiles]
+      summary: Search public music videos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [query]
+              properties:
+                query: { type: string, minLength: 2, maxLength: 100 }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SongSearchResults'
+        default: { description: See favorite song errors in commons/api.md }
+  /api/me/profile/favorite-song/resolve:
+    post:
+      tags: [Profiles]
+      summary: Resolve a YouTube video link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [url]
+              properties:
+                url: { type: string, maxLength: 2048 }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Song'
+        default: { description: See favorite song errors in commons/api.md }
   /api/me/shared-contacts:
     get:
       tags: [Me]
@@ -2921,6 +3004,36 @@ components:
                 error: Conflict
                 message: Partner scheduling proposals are not available for rejection
   schemas:
+    Song:
+      type: object
+      required: [videoId, title, channelTitle, embeddable, watchUrl, thumbnailUrl]
+      properties:
+        videoId: { type: string }
+        title: { type: string }
+        channelTitle: { type: string }
+        embeddable: { type: boolean }
+        watchUrl: { type: string, format: uri }
+        thumbnailUrl: { type: string, format: uri, nullable: true }
+    FavoriteSongStatus:
+      type: object
+      required: [enabled, searchAvailable, favoriteSong]
+      properties:
+        enabled: { type: boolean }
+        searchAvailable: { type: boolean }
+        searchUnavailableReason: { type: string, nullable: true }
+        retryAt: { type: string, format: date-time, nullable: true }
+        favoriteSong:
+          nullable: true
+          type: object
+          allOf: [ { $ref: '#/components/schemas/Song' } ]
+    SongSearchResults:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/Song' }
     PingResponse:
       type: object
       required: [status]
@@ -3771,6 +3884,10 @@ components:
           type: array
           description: Partner profile photos visible to this external match context. Includes only photos whose moderationStatus is APPROVED; excluded NEEDS_REVIEW or REJECTED photos do not have read URLs generated for this response.
           items: { $ref: '#/components/schemas/PhotoResponse' }
+        favoriteSong:
+          nullable: true
+          type: object
+          allOf: [ { $ref: '#/components/schemas/Song' } ]
         profileQuestions:
           type: array
           description: Live selected current public profile-question answers loaded only after visual-profile access succeeds. Always present, maximum three, ordered by contiguous response position. Does not include stale, inactive, missing or unselected answers.

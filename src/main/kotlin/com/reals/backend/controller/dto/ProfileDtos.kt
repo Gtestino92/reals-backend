@@ -213,6 +213,7 @@ data class VisualProfileResponse(
     val city: String,
     val countryCode: String,
     val photos: List<PhotoResponse>,
+    val favoriteSong: com.reals.backend.service.music.Song?,
     val profileQuestions: List<PublicProfileQuestionResponse>,
     val affinityIndicators: List<VisualAffinityIndicatorResponse>,
     val myPersonalMessageSubmitted: Boolean,
@@ -232,6 +233,7 @@ data class VisualProfileResponse(
             decisionRequiresPartnerPersonalMessageRead: Boolean,
             visualExpiresAt: OffsetDateTime?,
             affinityIndicators: List<VisualReviewAffinityIndicator> = emptyList(),
+            favoriteSong: com.reals.backend.service.music.Song? = null,
             profileQuestions: List<PublicProfileQuestionResponse> = emptyList()
         ) = VisualProfileResponse(
             phoneVerified = phoneVerified,
@@ -242,6 +244,7 @@ data class VisualProfileResponse(
             city = profile.city,
             countryCode = profile.countryCode,
             photos = photos.sortedBy { it.position },
+            favoriteSong = favoriteSong,
             profileQuestions = profileQuestions.sortedBy { it.position },
             affinityIndicators = affinityIndicators.map { VisualAffinityIndicatorResponse.from(it) },
             myPersonalMessageSubmitted = myPersonalMessageSubmitted,

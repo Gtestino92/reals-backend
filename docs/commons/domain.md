@@ -530,3 +530,7 @@ An account can privately opt into prioritizing verified partners regardless of i
 Absence means false. Each satisfied participant preference adds a soft weight to an eligible pair in
 ACTIVE probabilistic ranking. Phone verification remains optional for joining and interacting.
 Recovery preserves the setting and finalization purges it.
+
+## Favorite song
+
+A profile owns up to one validated public music video. A mutation takes the user lock then the profile lock. Save snapshots the profile's song revision, validates outside the transaction, then rechecks eligibility and revision under the same lock order. Removal advances the revision even for an empty selection. Maintenance compares the selection revision before replacing or removing metadata. Only validated category 10 public processed videos without known age restrictions or live/upcoming status qualify. Channel titles identify upload channels.

@@ -34,6 +34,7 @@ class MatchController(
     private val userBlockCommandService: UserBlockCommandService,
     private val legalComplianceService: LegalComplianceService,
     private val chatAudioPolicyService: ChatAudioPolicyService,
+    private val favoriteSongs: com.reals.backend.service.music.FavoriteSongs,
     private val profileQuestionAnswerService: ProfileQuestionAnswerService
 ) {
 
@@ -195,6 +196,7 @@ class MatchController(
                     personalMessageStatus.decisionRequiresPartnerPersonalMessageRead,
                 visualExpiresAt = visualExpiresAt,
                 affinityIndicators = visualReviewService.getAffinityIndicators(matchId),
+                favoriteSong = favoriteSongs.visible(partnerProfile.id),
                 profileQuestions = profileQuestions
             )
         )
