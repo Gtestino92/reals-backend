@@ -229,6 +229,15 @@ countdown and suggestion UX. The backend remains authoritative for all mutations
 and expiration decisions, and this field does not make the backend responsible
 for suggestion visibility or local dismissal.
 
+The same response may include the partner's `favoriteSong` for the requesting
+participant once that participant has made their own first successful guidance
+progression request, regardless of the partner's progress. It is withheld while
+either participant's account is inactive or banned (a profile moved back to
+`DRAFT`, for example by a photo mutation, does not withhold it in the open chat),
+the match has left `CHAT_ACTIVE`, the pair is blocked, the chat is decision-only, a mutual cancellation is
+pending, or a lifecycle deadline is already due, and when the partner has no
+fresh saved song or music is disabled. Home and other payloads do not disclose it.
+
 First-chat guidance is an MVP conversation prompt mechanic owned by the backend.
 When a new first chat is created, the backend persists the complete prompt
 sequence as immutable snapshots. Affinity-derived prompts use the active Spanish

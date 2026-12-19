@@ -487,14 +487,16 @@ class ChatLifecycleService(
         return lockedChat
     }
 
+    /** Side-effect-free: whether a `MUTUAL_CANCEL` exit request is currently `PENDING` for [chatId]. */
+    fun hasPendingMutualCancellation(chatId: UUID): Boolean =
+        chatExitRequestRepository.findByChatIdAndStatusAndType(
+            chatId = chatId,
+            status = ChatExitRequestStatus.PENDING,
+            type = ChatExitRequestType.MUTUAL_CANCEL
+        ) != null
+
     fun requireNoPendingMutualCancellation(chatId: UUID) {
-        if (
-            chatExitRequestRepository.findByChatIdAndStatusAndType(
-                chatId = chatId,
-                status = ChatExitRequestStatus.PENDING,
-                type = ChatExitRequestType.MUTUAL_CANCEL
-            ) != null
-        ) {
+        if (hasPendingMutualCancellation(chatId)) {
             throw DomainConflictException(
                 code = DomainErrorCode.CHAT_MUTUAL_CANCELLATION_PENDING,
                 message = "A mutual cancellation request is pending"
@@ -536,6 +538,19 @@ class ChatLifecycleService(
             )
         }
     }
+
+    /**
+     * Side-effect-free read predicate: [chat] is a persisted `ACTIVE` First Chat with no canonical
+     * terminal outcome due at [now] (absolute timeout or inactivity, each due when
+     * `now >= deadline`). It never persists a due outcome.
+     */
+    fun isFirstChatOpenAt(
+        chat: Chat,
+        now: OffsetDateTime
+    ): Boolean =
+        chat.chatType == ChatType.FIRST_CHAT &&
+            chat.status == ChatStatus.ACTIVE &&
+            dueFirstChatOutcome(chat, now) == null
 
     /**
      * Side-effect-free active-window validation at the current backend time. It never applies a

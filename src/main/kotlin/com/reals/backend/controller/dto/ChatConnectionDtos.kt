@@ -124,7 +124,10 @@ data class FirstChatResponse(
     val guidance: FirstChatGuidanceResponse?,
     val serverTime: OffsetDateTime,
     val audioPolicy: ChatAudioPolicyResponse? = null,
-    val sharedContactRange: SharedContactRange? = null
+    val sharedContactRange: SharedContactRange? = null,
+    /** Partner's song, disclosed per viewer; omitted when not disclosed. */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val favoriteSong: com.reals.backend.service.music.Song? = null
 ) {
     companion object {
         fun from(
@@ -137,7 +140,8 @@ data class FirstChatResponse(
             serverTime: OffsetDateTime,
             guidance: FirstChatGuidanceResponse? = null,
             audioPolicy: ChatAudioPolicyResponse? = null,
-            sharedContactRange: SharedContactRange? = null
+            sharedContactRange: SharedContactRange? = null,
+            favoriteSong: com.reals.backend.service.music.Song? = null
         ) = FirstChatResponse(
             id = chat.id,
             matchId = chat.matchId,
@@ -161,7 +165,8 @@ data class FirstChatResponse(
             guidance = guidance,
             serverTime = serverTime,
             audioPolicy = audioPolicy,
-            sharedContactRange = sharedContactRange
+            sharedContactRange = sharedContactRange,
+            favoriteSong = favoriteSong
         )
     }
 }
