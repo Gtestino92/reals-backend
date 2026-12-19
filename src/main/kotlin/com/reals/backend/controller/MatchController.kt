@@ -35,7 +35,8 @@ class MatchController(
     private val legalComplianceService: LegalComplianceService,
     private val chatAudioPolicyService: ChatAudioPolicyService,
     private val favoriteSongs: com.reals.backend.service.music.FavoriteSongs,
-    private val profileQuestionAnswerService: ProfileQuestionAnswerService
+    private val profileQuestionAnswerService: ProfileQuestionAnswerService,
+    private val firstChatFavoriteSongDisclosureService: FirstChatFavoriteSongDisclosureService
 ) {
 
     @PostMapping("/{matchId}/block")
@@ -110,6 +111,10 @@ class MatchController(
         val serverTime = OffsetDateTime.now()
 
         val inactivityExpiry = chatService.inactivityExpiresAt(chat)
+        val guidance = chatService.getFirstChatGuidanceState(
+            chat = chat,
+            userId = userId
+        )
         return ResponseEntity.ok().header("Cache-Control", "private, no-store").body(
             FirstChatResponse.from(
                 chat = chat,
@@ -118,15 +123,20 @@ class MatchController(
                 myDecision = decisions.myDecision,
                 partnerDecision = decisions.partnerDecision,
                 inactivityExpiresAt = inactivityExpiry,
-                guidance = chatService.getFirstChatGuidanceState(
-                    chat = chat,
-                    userId = userId
-                )?.let { FirstChatGuidanceResponse.from(it) },
+                guidance = guidance?.let { FirstChatGuidanceResponse.from(it) },
                 serverTime = serverTime,
                 audioPolicy = ChatAudioPolicyResponse.from(
                     chatAudioPolicyService.policyFor(chat = chat, userId = userId)
                 ),
-                sharedContactRange = matchContacts.range(matchId, userId, inactivityExpiry)
+                sharedContactRange = matchContacts.range(matchId, userId, inactivityExpiry),
+                favoriteSong = firstChatFavoriteSongDisclosureService.partnerFavoriteSong(
+                    chat = chat,
+                    viewerId = userId,
+                    partnerId = partnerId,
+                    partnerProfileId = partnerProfile.id,
+                    guidance = guidance,
+                    now = serverTime
+                )
             )
         )
     }
