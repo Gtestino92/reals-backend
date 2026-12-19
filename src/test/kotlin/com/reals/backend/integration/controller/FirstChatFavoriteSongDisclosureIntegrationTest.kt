@@ -245,7 +245,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    fun `profile demoted to draft by a photo mutation is not disclosed while the chat stays open`() {
+    fun `profile demoted to draft by a photo mutation keeps disclosure in the open chat`() {
         // The photo service commits in its own transaction, so the fixture must be committed too.
         val setup = tx.execute { matchWithSongs() }!!
         progress(setup.firstChatId, setup.userAId)
@@ -256,11 +256,11 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
         profilePhotoService.deletePhoto(partnerProfileId, profilePhotoService.getPhotos(partnerProfileId)[0].id)
         assertEquals(ProfileStatus.DRAFT, profileService.findByIdOrThrow(partnerProfileId).status)
 
-        // The demoted partner's song is withheld from the viewer, and the demoted viewer sees nothing.
+        // DRAFT does not restrict an otherwise authorized chat, for either side.
         firstChat(setup.matchId, setup.userAId)
             .andExpect(jsonPath("$.status", equalTo(ChatStatus.ACTIVE.name)))
-            .andExpect(jsonPath("$.favoriteSong").doesNotExist())
-        firstChat(setup.matchId, setup.userBId).andExpect(jsonPath("$.favoriteSong").doesNotExist())
+            .andExpect(jsonPath("$.favoriteSong.videoId", equalTo(songOfB.videoId)))
+        firstChat(setup.matchId, setup.userBId).andExpect(jsonPath("$.favoriteSong.videoId", equalTo(songOfA.videoId)))
     }
 
     @Test

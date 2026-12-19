@@ -232,8 +232,8 @@ for suggestion visibility or local dismissal.
 The same response may include the partner's `favoriteSong` for the requesting
 participant once that participant has made their own first successful guidance
 progression request, regardless of the partner's progress. It is withheld while
-either participant's account is inactive or banned or profile is not `ACTIVE`
-(a photo mutation can move a profile back to `DRAFT` without closing the chat),
+either participant's account is inactive or banned (a profile moved back to
+`DRAFT`, for example by a photo mutation, does not withhold it in the open chat),
 the match has left `CHAT_ACTIVE`, the pair is blocked, the chat is decision-only, a mutual cancellation is
 pending, or a lifecycle deadline is already due, and when the partner has no
 fresh saved song or music is disabled. Home and other payloads do not disclose it.
