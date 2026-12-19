@@ -1198,7 +1198,7 @@ file. CI still runs dependency review on pull requests and a Trivy image scan.
 | Update | Retained version | Reason and reconsideration condition |
 | --- | --- | --- |
 | Spring Boot 4.1/4.2 | 4.0.10 | Framework minor upgrade (Spring Framework 7.1, Security 7.2, Hibernate 7.4, Flyway 12, Kotlin 2.4 baseline). Spring Boot 4.0.x OSS support ends 2026-12-31, so migrate in a dedicated change with the full CI suite and the PostgreSQL classes, following the 4.1 and 4.2 release notes. December 2026 probe: Spring Security 7.2 annotates `Jwt.getAudience()` as nullable, which broke compilation in PR #255 (the App Check verifier is now null-safe); with that fix, Spring Boot 4.2.0 and Kotlin 2.4.21 compile and a focused subset of 116 tests passed. PostgreSQL behavior under Flyway 12 and Hibernate 7.4 is unverified. |
-| Kotlin 2.4/2.5 | 2.3.21 | Compiler feature releases. Upgrade together with Spring Boot 4.2, which manages Kotlin 2.4.21, rather than to 2.5.0 alone. |
+| Kotlin 2.4.30 or later (including 2.5) | 2.4.21 | Kotlin 2.4.21 is the version Spring Boot 4.2.0 manages. CodeQL 2.27.7 code scanning fails autobuild with `KotlinVersionTooRecentError` for Kotlin 2.4.30 and later (Kotlin 2.5.0 broke it in December 2026), so `.github/dependabot.yml` ignores those versions. Reconsider when CodeQL supports the newer Kotlin line; then remove the ignore entry. |
 | Maven 3.10.x | 3.9.16 | New Maven minor line. Upgrade the wrapper distribution in its own `maven-build-tooling` pull request; Docker follows the wrapper automatically. |
 | Java 25 or later | Java 21 | JDK major migration; see [Java baseline](#java-baseline). |
 

@@ -30,6 +30,12 @@ updates:
     open-pull-requests-limit: 6
     commit-message:
       prefix: deps
+    ignore:
+      # CodeQL's Kotlin extractor rejects Kotlin 2.4.30 and later, which breaks Java/Kotlin code
+      # scanning. Remove once CodeQL supports the newer Kotlin line; see docs/configuration.md#deferred-upgrades.
+      - dependency-name: "org.jetbrains.kotlin:*"
+        versions:
+          - ">= 2.4.30"
     groups:
       spring-boot:
         applies-to: version-updates
