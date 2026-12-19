@@ -6,7 +6,9 @@ import tools.jackson.databind.ObjectMapper
 import java.net.URI
 import java.net.URLEncoder
 import java.net.HttpURLConnection
+import java.time.Duration
 import java.time.Instant
+import java.time.format.DateTimeParseException
 
 class MusicError(val status: Int, val code: String, val retryAt: Instant? = null) : RuntimeException(code)
 
@@ -51,17 +53,32 @@ class MusicProvider(
         require(!enabled || key.isNotBlank()) { "Music requires a configured provider key" }
     }
 
+    private val eligibleDuration = Duration.ofSeconds(30)..Duration.ofMinutes(25)
+
+    private val durationFormat = Regex("""P(?:[0-9]+D)?(?:T(?:[0-9]+H)?(?:[0-9]+M)?(?:[0-9]+(?:[.][0-9]{1,9})?S)?)?""")
+
+    private fun durationEligible(value: String): Boolean {
+        if (!durationFormat.matches(value)) throw MusicError(503, "MUSIC_PROVIDER_UNAVAILABLE")
+        return try {
+            Duration.parse(value) in eligibleDuration
+        } catch (_: DateTimeParseException) {
+            throw MusicError(503, "MUSIC_PROVIDER_UNAVAILABLE")
+        }
+    }
+
     fun search(query: String): List<String> =
         items(
-            "search", "part=id&type=video&videoCategoryId=10&safeSearch=strict&maxResults=10&q=" +
+            "search", "part=id&type=video&videoCategoryId=10&safeSearch=strict&maxResults=25&q=" +
                     URLEncoder.encode(query, Charsets.UTF_8)
-        ).take(10).map { it.path("id").path("videoId").asString("") }
+        ).take(25).map { it.path("id").path("videoId").asString("") }
             .filter(videoIdPattern::matches).distinct()
 
     fun videos(ids: List<String>): Map<String, Song> {
         if (ids.isEmpty()) return emptyMap()
         require(ids.size <= 50 && ids.all(videoIdPattern::matches))
-        return items("videos", "part=snippet,status,contentDetails&id=" + ids.joinToString(",")).mapNotNull {
+        val fields = "nextPageToken,items(id,snippet(title,channelTitle,categoryId,liveBroadcastContent)," +
+                "status(privacyStatus,uploadStatus,embeddable),contentDetails(duration,contentRating/ytRating))"
+        return items("videos", "part=snippet,status,contentDetails&fields=$fields&id=" + ids.joinToString(",")).mapNotNull {
             val id = it.path("id").asString("")
             val snippet = it.path("snippet")
             val status = it.path("status")
@@ -74,7 +91,8 @@ class MusicProvider(
                 status.path("uploadStatus").asString("") != "processed" ||
                 snippet.path("liveBroadcastContent").asString("") != "none" ||
                 it.path("contentDetails").path("contentRating").path("ytRating").asString("") == "ytAgeRestricted" ||
-                title.isBlank() || channel.isBlank() || title.length > 256 || channel.length > 256
+                title.isBlank() || channel.isBlank() || title.length > 256 || channel.length > 256 ||
+                !durationEligible(it.path("contentDetails").path("duration").asString(""))
             ) null
             else id to Song(id, title, channel, status.path("embeddable").asBoolean(false))
         }.toMap()
