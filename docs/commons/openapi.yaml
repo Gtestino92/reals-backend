@@ -4114,7 +4114,7 @@ components:
               allOf:
                 - $ref: '#/components/schemas/Song'
               nullable: true
-              description: Partner's favorite song disclosed to the requesting participant only, omitted when not disclosed (treat absent and null alike). Present only after the requester's own first successful guidance next request (questionOrdinal > 1, first question with myNextRequested, or completed), while the first chat is ACTIVE with no due deadline at serverTime, the match is CHAT_ACTIVE, both participants have an ACTIVE unbanned account (profile DRAFT/ACTIVE status does not matter), the pair is not blocked, the chat is not decision-only and no mutual cancellation is pending, and only from fresh stored metadata (removed, stale or disabled selections are absent; no provider request).
+              description: Partner's favorite song disclosed to the requesting participant only, omitted when not disclosed (treat absent and null alike). Present only after the shared guidance transition (questionOrdinal > 1 or completed, both requiring both participants' requests; a unilateral myNextRequested on the first question does not qualify), while the first chat is ACTIVE with no due deadline at serverTime, the match is CHAT_ACTIVE, both participants have an ACTIVE unbanned account (profile DRAFT/ACTIVE status does not matter), the pair is not blocked, the chat is not decision-only and no mutual cancellation is pending, and only from fresh stored metadata (removed, stale or disabled selections are absent; no provider request).
     ChatAudioPolicyResponse:
       type: object
       required: [enabled, maxDurationMillis, maxFileSizeBytes]
