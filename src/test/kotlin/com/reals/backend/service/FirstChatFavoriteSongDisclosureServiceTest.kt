@@ -1,6 +1,6 @@
 package com.reals.backend.service
 
-import com.reals.backend.service.FirstChatFavoriteSongDisclosureService.Companion.hasRequestedGuidanceProgression
+import com.reals.backend.service.FirstChatFavoriteSongDisclosureService.Companion.hasSharedGuidanceProgression
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -28,24 +28,25 @@ class FirstChatFavoriteSongDisclosureServiceTest {
     )
 
     @Test
-    fun `first question without own request is not eligible`() {
-        assertFalse(hasRequestedGuidanceProgression(state(ordinal = 1)))
+    fun `first question without any request is not eligible`() {
+        assertFalse(hasSharedGuidanceProgression(state(ordinal = 1)))
     }
 
     @Test
-    fun `first question with own pending request is eligible`() {
-        assertTrue(hasRequestedGuidanceProgression(state(ordinal = 1, myNextRequested = true)))
+    fun `first question with only a unilateral pending request is not eligible`() {
+        assertFalse(hasSharedGuidanceProgression(state(ordinal = 1, myNextRequested = true)))
+        assertFalse(hasSharedGuidanceProgression(state(ordinal = 1, maxQuestions = 1, myNextRequested = true)))
     }
 
     @Test
-    fun `later question is eligible regardless of the current own request`() {
-        assertTrue(hasRequestedGuidanceProgression(state(ordinal = 2)))
-        assertTrue(hasRequestedGuidanceProgression(state(ordinal = 3, myNextRequested = true)))
+    fun `later question after the shared transition is eligible`() {
+        assertTrue(hasSharedGuidanceProgression(state(ordinal = 2)))
+        assertTrue(hasSharedGuidanceProgression(state(ordinal = 3, myNextRequested = true)))
     }
 
     @Test
-    fun `completed guidance is eligible including a single question configuration`() {
-        assertTrue(hasRequestedGuidanceProgression(state(ordinal = 3, completed = true)))
-        assertTrue(hasRequestedGuidanceProgression(state(ordinal = 1, maxQuestions = 1, completed = true)))
+    fun `shared completion is eligible including a single question configuration`() {
+        assertTrue(hasSharedGuidanceProgression(state(ordinal = 3, completed = true)))
+        assertTrue(hasSharedGuidanceProgression(state(ordinal = 1, maxQuestions = 1, completed = true)))
     }
 }

@@ -60,7 +60,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     }
 
     @Test
-    fun `progression discloses the partner song to each requester independently`() {
+    fun `only the shared transition to the second question discloses to both participants`() {
         val setup = matchWithSongs()
 
         firstChat(setup.matchId, setup.userAId).andExpect(jsonPath("$.favoriteSong").doesNotExist())
@@ -75,12 +75,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
             .andExpect(header().string("Cache-Control", "private, no-store"))
             .andExpect(jsonPath("$.guidance.questionOrdinal", equalTo(1)))
             .andExpect(jsonPath("$.guidance.myNextRequested", equalTo(true)))
-            .andExpect(jsonPath("$.favoriteSong.videoId", equalTo(songOfB.videoId)))
-            .andExpect(jsonPath("$.favoriteSong.title", equalTo(songOfB.title)))
-            .andExpect(jsonPath("$.favoriteSong.channelTitle", equalTo(songOfB.channelTitle)))
-            .andExpect(jsonPath("$.favoriteSong.embeddable", equalTo(false)))
-            .andExpect(jsonPath("$.favoriteSong.watchUrl", equalTo(songOfB.watchUrl)))
-            .andExpect(jsonPath("$.favoriteSong.thumbnailUrl", equalTo(songOfB.thumbnailUrl)))
+            .andExpect(jsonPath("$.favoriteSong").doesNotExist())
             .andExpect(jsonPath("$.partner").exists())
             .andExpect(jsonPath("$.myDecision").exists())
             .andExpect(jsonPath("$.audioPolicy").exists())
@@ -94,7 +89,13 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
         firstChat(setup.matchId, setup.userAId)
             .andExpect(jsonPath("$.guidance.questionOrdinal", equalTo(2)))
             .andExpect(jsonPath("$.guidance.myNextRequested", equalTo(false)))
+            .andExpect(header().string("Cache-Control", "private, no-store"))
             .andExpect(jsonPath("$.favoriteSong.videoId", equalTo(songOfB.videoId)))
+            .andExpect(jsonPath("$.favoriteSong.title", equalTo(songOfB.title)))
+            .andExpect(jsonPath("$.favoriteSong.channelTitle", equalTo(songOfB.channelTitle)))
+            .andExpect(jsonPath("$.favoriteSong.embeddable", equalTo(false)))
+            .andExpect(jsonPath("$.favoriteSong.watchUrl", equalTo(songOfB.watchUrl)))
+            .andExpect(jsonPath("$.favoriteSong.thumbnailUrl", equalTo(songOfB.thumbnailUrl)))
         firstChat(setup.matchId, setup.userBId)
             .andExpect(jsonPath("$.guidance.questionOrdinal", equalTo(2)))
             .andExpect(jsonPath("$.favoriteSong.videoId", equalTo(songOfA.videoId)))
@@ -120,14 +121,14 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
 
         firstChat(setup.matchId, setup.userAId)
             .andExpect(jsonPath("$.guidance.questionOrdinal", equalTo(1)))
-            .andExpect(jsonPath("$.favoriteSong.videoId", equalTo(songOfB.videoId)))
+            .andExpect(jsonPath("$.favoriteSong").doesNotExist())
         firstChat(setup.matchId, setup.userBId).andExpect(jsonPath("$.favoriteSong").doesNotExist())
     }
 
     @Test
     fun `only fresh local metadata is disclosed`() {
         val setup = createMatchWithFirstChat("song-freshness")
-        progress(setup.firstChatId, setup.userAId)
+        progressBoth(setup)
 
         firstChat(setup.matchId, setup.userAId).andExpect(jsonPath("$.favoriteSong").doesNotExist())
 
@@ -153,7 +154,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     @Test
     fun `blocked pair is not disclosed`() {
         val setup = matchWithSongs()
-        progress(setup.firstChatId, setup.userAId)
+        progressBoth(setup)
 
         userBlockService.blockUser(setup.userBId, setup.userAId, UserBlockSource.MANUAL)
 
@@ -163,8 +164,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     @Test
     fun `decision-only first chat is not disclosed to either participant`() {
         val setup = matchWithSongs()
-        progress(setup.firstChatId, setup.userAId)
-        progress(setup.firstChatId, setup.userBId)
+        progressBoth(setup)
 
         chatService.recordChatDecision(setup.matchId, setup.userBId, ChatContinueDecision.APPROVED)
 
@@ -175,7 +175,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     @Test
     fun `pending mutual cancellation is not disclosed`() {
         val setup = matchWithSongs()
-        progress(setup.firstChatId, setup.userAId)
+        progressBoth(setup)
 
         mockMvc.perform(
             post("/api/chats/${setup.firstChatId}/exit-requests")
@@ -190,7 +190,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     @Test
     fun `due absolute timeout, due inactivity and terminal chats are not disclosed`() {
         val expired = matchWithSongs()
-        progress(expired.firstChatId, expired.userAId)
+        progressBoth(expired)
         chatRepository.updateTimeoutAt(chatId = expired.firstChatId, timeoutAt = OffsetDateTime.now().minusSeconds(1))
         rawFirstChat(expired.matchId, expired.userAId)
             .andExpect(status().isConflict)
@@ -198,7 +198,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
             .andExpect(jsonPath("$.favoriteSong").doesNotExist())
 
         val inactive = matchWithSongs()
-        progress(inactive.firstChatId, inactive.userAId)
+        progressBoth(inactive)
         val chat = chatService.findByIdOrThrow(inactive.firstChatId)
         chat.lastMessageAt = OffsetDateTime.now().minusMinutes(6)
         chatRepository.saveAndFlush(chat)
@@ -208,7 +208,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
             .andExpect(jsonPath("$.favoriteSong").doesNotExist())
 
         val ended = matchWithSongs()
-        progress(ended.firstChatId, ended.userAId)
+        progressBoth(ended)
         chatService.endChat(ended.firstChatId, ChatStatus.EXPIRED, ChatEndReason.ABSOLUTE_TIMEOUT)
         rawFirstChat(ended.matchId, ended.userAId)
             .andExpect(status().isConflict)
@@ -218,7 +218,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     @Test
     fun `deadline boundaries use now before deadline as the only open side`() {
         val setup = matchWithSongs()
-        progress(setup.firstChatId, setup.userAId)
+        progressBoth(setup)
         val chat = chatService.findByIdOrThrow(setup.firstChatId)
         val guidance = chatService.getFirstChatGuidanceState(chat, setup.userAId)
         val partnerProfileId = profileIdOf(setup.userBId)
@@ -248,8 +248,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     fun `profile demoted to draft by a photo mutation keeps disclosure in the open chat`() {
         // The photo service commits in its own transaction, so the fixture must be committed too.
         val setup = tx.execute { matchWithSongs() }!!
-        progress(setup.firstChatId, setup.userAId)
-        progress(setup.firstChatId, setup.userBId)
+        progressBoth(setup)
         firstChat(setup.matchId, setup.userAId).andExpect(jsonPath("$.favoriteSong.videoId", equalTo(songOfB.videoId)))
 
         val partnerProfileId = profileIdOf(setup.userBId)
@@ -266,7 +265,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     @Test
     fun `inactive account or non chat match state is not disclosed`() {
         val deletedPartner = matchWithSongs()
-        progress(deletedPartner.firstChatId, deletedPartner.userAId)
+        progressBoth(deletedPartner)
         userRepository.findById(deletedPartner.userBId).orElseThrow().also {
             it.status = UserStatus.DELETED
             userRepository.saveAndFlush(it)
@@ -274,7 +273,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
         firstChat(deletedPartner.matchId, deletedPartner.userAId).andExpect(jsonPath("$.favoriteSong").doesNotExist())
 
         val movedMatch = matchWithSongs()
-        progress(movedMatch.firstChatId, movedMatch.userAId)
+        progressBoth(movedMatch)
         matchRepository.findById(movedMatch.matchId).orElseThrow().also {
             it.state = MatchState.VISUAL_PHASE
             matchRepository.saveAndFlush(it)
@@ -286,7 +285,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     fun `previously loaded active chat is not disclosed after a committed terminal transition`() {
         val setup = tx.execute { matchWithSongs() }!!
-        progress(setup.firstChatId, setup.userAId)
+        progressBoth(setup)
         val staleChat = chatService.findByIdOrThrow(setup.firstChatId)
         val guidance = chatService.getFirstChatGuidanceState(staleChat, setup.userAId)
         val partnerProfileId = profileIdOf(setup.userBId)
@@ -311,7 +310,7 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
     @Test
     fun `participants only and unrelated projections stay unchanged`() {
         val setup = matchWithSongs()
-        progress(setup.firstChatId, setup.userAId)
+        progressBoth(setup)
 
         val stranger = userService.createUser("music-chat-stranger-${UUID.randomUUID()}@example.invalid")
         rawFirstChat(setup.matchId, stranger.id)
@@ -360,6 +359,11 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
 
     private fun requestNext(chatId: UUID, userId: UUID): ResultActions =
         mockMvc.perform(post("/api/chats/$chatId/guidance/next-request").with(authenticatedAs(userId)))
+
+    private fun progressBoth(setup: MatchFixture) {
+        progress(setup.firstChatId, setup.userAId)
+        progress(setup.firstChatId, setup.userBId)
+    }
 
     private fun progress(chatId: UUID, userId: UUID) {
         participate(chatId, userId)

@@ -230,8 +230,9 @@ and expiration decisions, and this field does not make the backend responsible
 for suggestion visibility or local dismissal.
 
 The same response may include the partner's `favoriteSong` for the requesting
-participant once that participant has made their own first successful guidance
-progression request, regardless of the partner's progress. It is withheld while
+participant once both participants have advanced past the first guided question
+(or completed guidance together); one participant's pending request does not
+authorize either side. It is withheld while
 either participant's account is inactive or banned (a profile moved back to
 `DRAFT`, for example by a photo mutation, does not withhold it in the open chat),
 the match has left `CHAT_ACTIVE`, the pair is blocked, the chat is decision-only, a mutual cancellation is

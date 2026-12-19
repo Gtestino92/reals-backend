@@ -16,9 +16,9 @@ import java.util.UUID
  * Read-only, viewer-scoped disclosure of the partner's favorite song during an ordinary active
  * First Chat.
  *
- * The viewer becomes eligible after their own first successful guidance progression request,
- * independently of the partner, derived from the authoritative guidance state (see
- * [hasRequestedGuidanceProgression]). Missing guidance never discloses.
+ * Both participants become eligible together at the shared guidance transition (see
+ * [hasSharedGuidanceProgression]); one participant's pending request on the first question does
+ * not authorize either side. Missing guidance never discloses.
  *
  * The song is read first from fresh local metadata ([FavoriteSongs.visible]; removed, stale or
  * disabled selections stay absent, no provider request). Every other condition is then re-read
@@ -49,7 +49,7 @@ class FirstChatFavoriteSongDisclosureService(
         guidance: FirstChatGuidanceState?,
         now: OffsetDateTime
     ): Song? {
-        if (guidance == null || !hasRequestedGuidanceProgression(guidance)) return null
+        if (guidance == null || !hasSharedGuidanceProgression(guidance)) return null
         val song = favoriteSongs.visible(partnerProfileId) ?: return null
 
         val current = chatRepository.findById(chat.id).orElse(null) ?: return null
@@ -73,13 +73,11 @@ class FirstChatFavoriteSongDisclosureService(
 
     companion object {
         /**
-         * The viewer has made at least one successful progression request: a later question is
-         * active (advancing requires both requests), the viewer's request on the first question
-         * is pending, or guidance is completed (including a single-question configuration).
+         * Both participants have completed a shared guidance transition: a later question is
+         * active, or guidance is completed (each requires both requests, including a
+         * single-question configuration). A unilateral pending request never qualifies.
          */
-        fun hasRequestedGuidanceProgression(guidance: FirstChatGuidanceState): Boolean =
-            guidance.completed ||
-                guidance.questionOrdinal > 1 ||
-                guidance.myNextRequested
+        fun hasSharedGuidanceProgression(guidance: FirstChatGuidanceState): Boolean =
+            guidance.completed || guidance.questionOrdinal > 1
     }
 }
