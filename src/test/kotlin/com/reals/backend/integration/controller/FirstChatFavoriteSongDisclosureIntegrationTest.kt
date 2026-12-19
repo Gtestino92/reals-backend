@@ -3,7 +3,10 @@ package com.reals.backend.integration.controller
 import com.reals.backend.domain.ChatContinueDecision
 import com.reals.backend.domain.ChatEndReason
 import com.reals.backend.domain.ChatStatus
+import com.reals.backend.domain.MatchState
+import com.reals.backend.domain.ProfileStatus
 import com.reals.backend.domain.UserBlockSource
+import com.reals.backend.domain.UserStatus
 import com.reals.backend.integration.ControllerIT
 import com.reals.backend.service.FirstChatFavoriteSongDisclosureService
 import com.reals.backend.service.music.MusicProvider
@@ -27,6 +30,9 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -41,6 +47,9 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
 
     @Autowired
     lateinit var disclosureService: FirstChatFavoriteSongDisclosureService
+
+    @Autowired
+    lateinit var tx: TransactionTemplate
 
     private val songOfA = Song("aaaaaaaaaa1", "Song of A", "Channel A", true)
     private val songOfB = Song("bbbbbbbbbb1", "Song of B", "Channel B", false)
@@ -232,6 +241,71 @@ class FirstChatFavoriteSongDisclosureIntegrationTest : ControllerIT() {
         assertEquals(songOfB, songAt(chat.timeoutAt.minusNanos(1_000)))
         assertNull(songAt(chat.timeoutAt))
         assertNull(songAt(chat.timeoutAt.plusNanos(1_000)))
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `profile demoted to draft by a photo mutation is not disclosed while the chat stays open`() {
+        // The photo service commits in its own transaction, so the fixture must be committed too.
+        val setup = tx.execute { matchWithSongs() }!!
+        progress(setup.firstChatId, setup.userAId)
+        progress(setup.firstChatId, setup.userBId)
+        firstChat(setup.matchId, setup.userAId).andExpect(jsonPath("$.favoriteSong.videoId", equalTo(songOfB.videoId)))
+
+        val partnerProfileId = profileIdOf(setup.userBId)
+        profilePhotoService.deletePhoto(partnerProfileId, profilePhotoService.getPhotos(partnerProfileId)[0].id)
+        assertEquals(ProfileStatus.DRAFT, profileService.findByIdOrThrow(partnerProfileId).status)
+
+        // The demoted partner's song is withheld from the viewer, and the demoted viewer sees nothing.
+        firstChat(setup.matchId, setup.userAId)
+            .andExpect(jsonPath("$.status", equalTo(ChatStatus.ACTIVE.name)))
+            .andExpect(jsonPath("$.favoriteSong").doesNotExist())
+        firstChat(setup.matchId, setup.userBId).andExpect(jsonPath("$.favoriteSong").doesNotExist())
+    }
+
+    @Test
+    fun `inactive account or non chat match state is not disclosed`() {
+        val deletedPartner = matchWithSongs()
+        progress(deletedPartner.firstChatId, deletedPartner.userAId)
+        userRepository.findById(deletedPartner.userBId).orElseThrow().also {
+            it.status = UserStatus.DELETED
+            userRepository.saveAndFlush(it)
+        }
+        firstChat(deletedPartner.matchId, deletedPartner.userAId).andExpect(jsonPath("$.favoriteSong").doesNotExist())
+
+        val movedMatch = matchWithSongs()
+        progress(movedMatch.firstChatId, movedMatch.userAId)
+        matchRepository.findById(movedMatch.matchId).orElseThrow().also {
+            it.state = MatchState.VISUAL_PHASE
+            matchRepository.saveAndFlush(it)
+        }
+        firstChat(movedMatch.matchId, movedMatch.userAId).andExpect(jsonPath("$.favoriteSong").doesNotExist())
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `previously loaded active chat is not disclosed after a committed terminal transition`() {
+        val setup = tx.execute { matchWithSongs() }!!
+        progress(setup.firstChatId, setup.userAId)
+        val staleChat = chatService.findByIdOrThrow(setup.firstChatId)
+        val guidance = chatService.getFirstChatGuidanceState(staleChat, setup.userAId)
+        val partnerProfileId = profileIdOf(setup.userBId)
+        fun disclose() = disclosureService.partnerFavoriteSong(
+            chat = staleChat,
+            viewerId = setup.userAId,
+            partnerId = setup.userBId,
+            partnerProfileId = partnerProfileId,
+            guidance = guidance,
+            now = OffsetDateTime.now()
+        )
+        assertEquals(songOfB, disclose())
+
+        tx.executeWithoutResult {
+            chatService.endChat(setup.firstChatId, ChatStatus.EXPIRED, ChatEndReason.ABSOLUTE_TIMEOUT)
+        }
+
+        assertEquals(ChatStatus.ACTIVE, staleChat.status)
+        assertNull(disclose())
     }
 
     @Test
